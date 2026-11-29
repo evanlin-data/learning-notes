@@ -1,0 +1,354 @@
+---
+/**
+ * 可以直接在網頁上執行的 SQL 編輯器（DuckDB-WASM），資料是「島嶼咖啡」練習資料集。
+ *
+ * ⚠️ 多行 SQL 請先寫成 export const，再傳進來。
+ *    Astro 7 的 Markdown 引擎會吃掉多行 JSX 屬性每一行開頭的 2 個空白，直接寫在 sql={`...`} 裡縮排會亂掉。
+ *
+ * 範例：
+ *   export const q1 = `SELECT *
+ *   FROM stores;`;
+ *
+ *   <SqlPlayground sql={q1} />
+ *
+ * 練習題（有 solution 就會出現「檢查答案」和「看答案」）：
+ *   export const ex1 = `SELECT ...`;
+ *
+ *   <SqlPlayground id="sql-02-ex1" solution={ex1}>
+ *     題目文字，可以用 **Markdown**
+ *   </SqlPlayground>
+ *
+ * - sql：一開始放在編輯器裡的程式碼。練習題可以留空或放提示註解。
+ * - solution：標準答案。檢查時比對「欄位數、列數、每一列的值」，不比對欄位名稱。
+ * - ordered：答案的順序也要一樣（題目有要求排序時用）。
+ * - id：練習題答對的紀錄存在讀者瀏覽器，id 必須全站唯一。
+ * - title：框框上方的小標題。
+ * - forbid／forbidHint：練習題專用。讀者的 SQL 符合 forbid（正規表示式，不分大小寫）就不算答對，
+ *   顯示 forbidHint。用在「結果一樣、但要求換一種寫法」的題目。
+ */
+interface Props {
+	sql?: string;
+	solution?: string;
+	ordered?: boolean;
+	id?: string;
+	title?: string;
+	forbid?: string;
+	forbidHint?: string;
+}
+const { sql = '', solution, ordered = false, id, title, forbid, forbidHint } = Astro.props;
+const isExercise = !!solution;
+const code = sql.replace(/^\n+|\s+$/g, '') || (isExercise ? '-- 在這裡寫你的 SQL\n' : '');
+const label = title ?? (isExercise ? '練習題' : undefined);
+const hasSlot = Astro.slots.has('default');
+---
+
+<div
+	class:list={['sqlpg', 'not-content', { exercise: isExercise }]}
+	data-sqlpg
+	data-sql={code}
+	data-solution={solution?.trim()}
+	data-ordered={ordered ? '1' : undefined}
+	data-id={id}
+	data-forbid={forbid}
+	data-forbid-hint={forbidHint}
+>
+	{
+		(label || hasSlot) && (
+			<div class="sqlpg-head">
+				{label && (
+					<p class="sqlpg-label">
+						{isExercise ? '✏️ ' : '▶ '}
+						{label}
+						<span class="sqlpg-solved" hidden>
+							✓ 已答對
+						</span>
+					</p>
+				)}
+				{hasSlot && (
+					<div class="sqlpg-prompt">
+						<slot />
+					</div>
+				)}
+			</div>
+		)
+	}
+	<div class="sqlpg-editor"><pre class="sqlpg-fallback">{code}</pre></div>
+	<div class="sqlpg-bar">
+		<button type="button" class="sqlpg-run" data-act="run" title="Ctrl + Enter（Mac：⌘ + Enter）">
+			▶ 執行
+		</button>
+		{
+			isExercise && (
+				<button type="button" class="sqlpg-btn sqlpg-check" data-act="check">
+					檢查答案
+				</button>
+			)
+		}
+		{
+			isExercise && (
+				<button type="button" class="sqlpg-btn" data-act="answer">
+					看答案
+				</button>
+			)
+		}
+		<button type="button" class="sqlpg-btn" data-act="reset" title="恢復成原本的程式碼">↺ 重設</button>
+		<span class="sqlpg-status" aria-live="polite"><span class="sqlpg-hint">⌘/Ctrl + Enter 執行</span></span>
+	</div>
+	<div class="sqlpg-feedback" hidden></div>
+	<div class="sqlpg-answer" hidden>
+		<p>參考答案（寫法不只一種，結果一樣就算對）：</p>
+		<pre>{solution?.trim()}</pre>
+		<button type="button" class="sqlpg-btn" data-act="use-answer">放進編輯器</button>
+	</div>
+	<div class="sqlpg-out" hidden></div>
+</div>
+
+<script>
+	import { mountAll } from './sql/playground';
+	mountAll();
+</script>
+
+<style>
+	.sqlpg {
+		--sqlpg-bg: #1b1d23;
+		--sqlpg-fg: #e6e6e6;
+		--sqlpg-gutter: #6b7280;
+		--sqlpg-kw: #ff8fa3;
+		--sqlpg-fn: #7cc7ff;
+		--sqlpg-str: #a8e07a;
+		--sqlpg-num: #f5b971;
+		--sqlpg-cmt: #8b929c;
+		--sqlpg-sel: #3b4252;
+		margin: 1.5rem 0;
+		border: 1px solid var(--sl-color-gray-5);
+		border-radius: 12px;
+		overflow: hidden;
+		background: var(--sl-color-bg);
+	}
+	:global(:root[data-theme='light']) .sqlpg {
+		--sqlpg-bg: #fffdf9;
+		--sqlpg-fg: #1f2328;
+		--sqlpg-gutter: #9aa1ab;
+		--sqlpg-kw: #b8324a;
+		--sqlpg-fn: #2f5f9a;
+		--sqlpg-str: #2d7a46;
+		--sqlpg-num: #a35a00;
+		--sqlpg-cmt: #8a8f98;
+		--sqlpg-sel: #f1e6d6;
+	}
+	.sqlpg.exercise {
+		border-color: var(--sl-color-accent);
+	}
+	.sqlpg-head {
+		padding: 12px 16px 4px;
+		border-bottom: 1px solid var(--sl-color-gray-5);
+	}
+	.sqlpg-label {
+		margin: 0 0 4px;
+		font-weight: 700;
+		font-size: 0.9rem;
+		color: var(--sl-color-white);
+	}
+	.sqlpg-solved {
+		margin-left: 8px;
+		font-size: 0.8rem;
+		color: var(--sl-color-green);
+	}
+	.sqlpg-prompt {
+		color: var(--sl-color-gray-2);
+		line-height: 1.7;
+		font-size: 0.95rem;
+	}
+	.sqlpg-prompt :global(p) {
+		margin: 0 0 8px;
+	}
+	.sqlpg-prompt :global(code) {
+		font-size: 0.875em;
+		background: var(--sl-color-gray-6);
+		padding: 1px 5px;
+		border-radius: 4px;
+	}
+	.sqlpg-editor {
+		background: var(--sqlpg-bg);
+		color: var(--sqlpg-fg);
+		font-size: 0.9rem;
+	}
+	.sqlpg-fallback {
+		margin: 0;
+		padding: 10px 14px 10px 44px;
+		font-family: var(--sl-font-mono);
+		line-height: 1.6;
+		white-space: pre-wrap;
+		background: transparent;
+		color: inherit;
+	}
+	.sqlpg-bar {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px;
+		padding: 8px 12px;
+		border-top: 1px solid var(--sl-color-gray-5);
+		background: var(--sl-color-gray-7, var(--sl-color-gray-6));
+	}
+	.sqlpg-run,
+	.sqlpg-btn {
+		font: inherit;
+		font-size: 0.85rem;
+		padding: 5px 14px;
+		border-radius: 8px;
+		cursor: pointer;
+		line-height: 1.4;
+	}
+	.sqlpg-run {
+		background: var(--sl-color-accent);
+		border: 1px solid var(--sl-color-accent);
+		color: #fff;
+		font-weight: 700;
+	}
+	.sqlpg-run:hover {
+		filter: brightness(1.08);
+	}
+	.sqlpg-btn {
+		background: transparent;
+		border: 1px solid var(--sl-color-gray-4);
+		color: var(--sl-color-gray-2);
+	}
+	.sqlpg-btn:hover {
+		border-color: var(--sl-color-accent);
+		color: var(--sl-color-white);
+	}
+	.sqlpg-check {
+		border-color: var(--sl-color-accent);
+		color: var(--sl-color-white);
+	}
+	.sqlpg button:disabled {
+		opacity: 0.55;
+		cursor: wait;
+	}
+	.sqlpg-status {
+		margin-left: auto;
+		font-size: 0.8rem;
+		color: var(--sl-color-gray-3);
+	}
+	.sqlpg-feedback {
+		padding: 10px 16px;
+		font-size: 0.925rem;
+		line-height: 1.6;
+		border-top: 1px solid var(--sl-color-gray-5);
+	}
+	.sqlpg-feedback.ok {
+		background: var(--sl-color-green-low);
+		color: var(--sl-color-white);
+	}
+	.sqlpg-feedback.bad {
+		background: var(--sl-color-orange-low);
+		color: var(--sl-color-white);
+	}
+	.sqlpg-answer {
+		padding: 10px 16px 12px;
+		border-top: 1px solid var(--sl-color-gray-5);
+		font-size: 0.9rem;
+		color: var(--sl-color-gray-2);
+	}
+	.sqlpg-answer p {
+		margin: 0 0 6px;
+	}
+	.sqlpg-answer pre {
+		margin: 0 0 8px;
+		padding: 10px 14px;
+		border-radius: 8px;
+		background: var(--sqlpg-bg);
+		color: var(--sqlpg-fg);
+		font-family: var(--sl-font-mono);
+		font-size: 0.85rem;
+		line-height: 1.6;
+		white-space: pre-wrap;
+		overflow-x: auto;
+	}
+	.sqlpg-out {
+		border-top: 1px solid var(--sl-color-gray-5);
+	}
+	.sqlpg-out :global(.sqlpg-msg) {
+		margin: 0;
+		padding: 10px 16px;
+		font-size: 0.875rem;
+		color: var(--sl-color-gray-3);
+	}
+	.sqlpg-out :global(.sqlpg-err) {
+		margin: 0;
+		padding: 12px 16px;
+		background: var(--sl-color-red-low);
+		color: var(--sl-color-white);
+		font-size: 0.9rem;
+		line-height: 1.6;
+	}
+	.sqlpg-out :global(.sqlpg-err code) {
+		display: block;
+		margin-top: 6px;
+		font-family: var(--sl-font-mono);
+		font-size: 0.8rem;
+		white-space: pre-wrap;
+		opacity: 0.8;
+		background: none;
+		padding: 0;
+	}
+	.sqlpg-out :global(.sqlpg-table-wrap) {
+		max-height: 360px;
+		overflow: auto;
+	}
+	.sqlpg-out :global(table) {
+		width: 100%;
+		border-collapse: collapse;
+		font-size: 0.85rem;
+		font-variant-numeric: tabular-nums;
+	}
+	.sqlpg-out :global(th) {
+		position: sticky;
+		top: 0;
+		background: var(--sl-color-gray-6);
+		color: var(--sl-color-white);
+		text-align: left;
+		font-weight: 600;
+		white-space: nowrap;
+	}
+	.sqlpg-out :global(th),
+	.sqlpg-out :global(td) {
+		padding: 5px 12px;
+		border-bottom: 1px solid var(--sl-color-gray-5);
+	}
+	.sqlpg-out :global(td) {
+		color: var(--sl-color-gray-2);
+		white-space: nowrap;
+		max-width: 420px;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.sqlpg-out :global(td.num),
+	.sqlpg-out :global(th.num) {
+		text-align: right;
+	}
+	.sqlpg-out :global(td.pre) {
+		white-space: pre;
+		max-width: none;
+		font-family: var(--sl-font-mono);
+		font-size: 0.75rem;
+		line-height: 1.35;
+	}
+	.sqlpg-out :global(td.null) {
+		color: var(--sl-color-gray-4);
+		font-style: italic;
+	}
+	.sqlpg-out :global(th small) {
+		display: block;
+		font-weight: 400;
+		font-size: 0.7rem;
+		color: var(--sl-color-gray-3);
+	}
+	.sqlpg-out :global(.sqlpg-foot) {
+		margin: 0;
+		padding: 6px 16px;
+		font-size: 0.8rem;
+		color: var(--sl-color-gray-3);
+	}
+</style>

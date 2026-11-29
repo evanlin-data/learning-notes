@@ -1,0 +1,377 @@
+---
+title: 12 速查表與面試題
+description: 一頁看完常用的 SQL 語法、各資料庫的寫法差異，以及資料分析師面試常見的觀念題和實作題（可以直接在網頁上作答）。
+---
+
+import Quiz from '../../../components/Quiz.astro';
+import Checklist from '../../../components/Checklist.astro';
+import SqlPlayground from '../../../components/SqlPlayground.astro';
+
+**複習**，速查表隨時回來查；面試題約 2 小時。
+
+:::note[怎麼使用這一頁]
+上半部是**速查表**：忘記語法時回來找，每一段都標了是哪一章教的。下半部是**面試題**：觀念題先自己回答再看解答，實作題直接在網頁上寫，按「檢查答案」批改。
+:::
+
+## 速查表
+
+### 查詢的骨架（第 1–3 章）
+
+```sql
+SELECT   欄位, 彙總函數(欄位) AS 別名      -- ⑤
+FROM     表 AS 別名                         -- ①
+JOIN     表2 AS 別名2 ON 條件               -- ①
+WHERE    篩選列的條件                       -- ②
+GROUP BY 分組欄位                           -- ③
+HAVING   篩選組的條件                       -- ④
+ORDER BY 排序欄位 DESC                      -- ⑥
+LIMIT    筆數;                              -- ⑦
+-- 數字是執行順序
+```
+
+### 篩選（第 2 章）
+
+| 需求 | 寫法 |
+|---|---|
+| 等於、不等於 | `=`、`<>`（或 `!=`） |
+| 清單之一 | `channel IN ('takeaway', 'delivery')` |
+| 範圍（時間用半開區間） | `t >= '2025-01-01' AND t < '2025-02-01'` |
+| 包含文字 | `name LIKE '%拿鐵%'`（`%` 任意長度、`_` 一個字） |
+| 是不是空值 | `IS NULL`、`IS NOT NULL` |
+| 不等於，且要包含 NULL | `gender <> 'F' OR gender IS NULL` |
+| NULL 換成預設值 | `COALESCE(gender, '未填')` |
+| 空字串換成 NULL | `NULLIF(TRIM(member_no), '')` |
+
+### 彙總（第 3 章）
+
+| 需求 | 寫法 |
+|---|---|
+| 列數／非空值數／不重複數 | `COUNT(*)`／`COUNT(col)`／`COUNT(DISTINCT col)` |
+| 條件計數 | `SUM(CASE WHEN 條件 THEN 1 ELSE 0 END)` 或 `COUNT(*) FILTER (WHERE 條件)` |
+| 比率（避免整數除法） | `100.0 * 分子 / 分母` |
+| 加權平均（平均的平均是錯的） | `SUM(revenue) / SUM(orders)` |
+| 依月份分組 | `date_trunc('month', t)` |
+
+### JOIN 與子查詢（第 4 章）
+
+| 需求 | 寫法 |
+|---|---|
+| 兩邊都有才留 | `JOIN`（`INNER JOIN`） |
+| 左表全部保留 | `LEFT JOIN`，右表條件寫在 `ON` |
+| 找出「沒有……的」 | `LEFT JOIN ... WHERE 右表.key IS NULL` 或 `NOT EXISTS` |
+| 子查詢的「不在裡面」 | 用 `NOT EXISTS`，不要用 `NOT IN (SELECT ...)` |
+| 上下疊 | `UNION ALL`（要去重才用 `UNION`） |
+
+### 視窗函數（第 5 章）
+
+```sql
+ROW_NUMBER() OVER (PARTITION BY key ORDER BY t DESC)          -- 每組編號（去重取最新：= 1）
+RANK() / DENSE_RANK() OVER (ORDER BY x DESC)                   -- 排名：跳號／不跳號
+LAG(x) OVER (ORDER BY month)                                   -- 上一列（LEAD：下一列）
+SUM(x) OVER (ORDER BY day)                                     -- 累計
+AVG(x) OVER (ORDER BY day ROWS BETWEEN 6 PRECEDING AND CURRENT ROW)  -- 7 日移動平均
+x * 1.0 / SUM(x) OVER (PARTITION BY g)                         -- 占組內的比例
+NTILE(3) OVER (ORDER BY x)                                     -- 平均分成 3 份
+QUALIFY ROW_NUMBER() OVER (...) = 1                            -- 篩選視窗函數結果
+```
+
+### 清理（第 8 章）
+
+| 需求 | 寫法 |
+|---|---|
+| 去空白、大小寫 | `TRIM(x)`、`LOWER(x)`、`UPPER(x)` |
+| 轉型（失敗回傳 NULL） | `TRY_CAST(x AS INTEGER)` |
+| 只留數字 | `regexp_replace(x, '[^0-9.]', '', 'g')` |
+| 文字轉時間 | `try_strptime(x, '%Y/%m/%d %H:%M')` |
+| 比較可能有 NULL 的欄位 | `a IS DISTINCT FROM b` |
+
+### 建立與修改（第 9 章）
+
+```sql
+CREATE OR REPLACE TABLE t AS SELECT ...;          -- 全量重算
+INSERT INTO t SELECT ...;
+UPDATE t SET col = 值 WHERE 條件;                  -- 先用同一個 WHERE 跑 SELECT
+DELETE FROM t WHERE 條件;
+BEGIN; ... ROLLBACK;                              -- 反悔
+MERGE INTO t USING s ON t.key = s.key             -- 增量：有就更新、沒有就新增
+  WHEN MATCHED THEN UPDATE SET ...
+  WHEN NOT MATCHED THEN INSERT ...;
+```
+
+### 各資料庫的寫法差異
+
+| 功能 | DuckDB（本站）／PostgreSQL | MySQL | SQL Server | Databricks（Spark SQL） |
+|---|---|---|---|---|
+| 前 N 筆 | `LIMIT 10` | `LIMIT 10` | `SELECT TOP 10 ...` | `LIMIT 10` |
+| 文字相接 | `a \|\| b` | `CONCAT(a, b)` | `a + b` 或 `CONCAT(a, b)` | `a \|\| b` 或 `concat(a, b)` |
+| 截到月初 | `date_trunc('month', t)` | `DATE_FORMAT(t, '%Y-%m-01')` | `DATETRUNC(month, t)`（2022 版起） | `date_trunc('MONTH', t)` |
+| 日期格式化 | DuckDB：`strftime(t, '%Y-%m')`；PostgreSQL：`to_char(t, 'YYYY-MM')` | `DATE_FORMAT(t, '%Y-%m')` | `FORMAT(t, 'yyyy-MM')` | `date_format(t, 'yyyy-MM')` |
+| 相差天數 | DuckDB：`date_diff('day', a, b)`；PostgreSQL：`b - a` | `DATEDIFF(b, a)` | `DATEDIFF(day, a, b)` | `datediff(b, a)` |
+| NULL 換值 | `COALESCE(x, 0)` | `COALESCE` 或 `IFNULL` | `COALESCE` 或 `ISNULL` | `COALESCE`、`nvl`、`ifnull` |
+| 篩選視窗函數 | DuckDB 有 `QUALIFY`；PostgreSQL 要包 CTE | 要包 CTE | 要包 CTE | `QUALIFY` |
+| 整數相除 | DuckDB 得小數；PostgreSQL 會截斷成整數 | 得小數 | 會截斷成整數 | 得小數 |
+
+注意 `datediff` 的參數順序：MySQL 和 Databricks 的兩參數版本是 `(結束, 開始)`，SQL Server 和 DuckDB 是 `(單位, 開始, 結束)`。這種地方最容易寫反，不確定時查官方文件。
+
+## 面試觀念題
+
+先自己回答，再點開看解答。
+
+<details>
+<summary><strong>1. SQL 的執行順序是什麼？為什麼 WHERE 不能用 SELECT 的別名？</strong></summary>
+
+FROM → WHERE → GROUP BY → HAVING → SELECT → ORDER BY → LIMIT。`WHERE` 在 `SELECT` 之前執行，那時別名還不存在。`ORDER BY` 在 `SELECT` 之後，所以可以用別名。（第 1 章）
+</details>
+
+<details>
+<summary><strong>2. WHERE 和 HAVING 的差別？</strong></summary>
+
+`WHERE` 篩選分組前的列，不能用彙總函數；`HAVING` 篩選分組後的組，可以用彙總函數。能放在 `WHERE` 的條件就放 `WHERE`，資料先變少，效率比較好。（第 3 章）
+</details>
+
+<details>
+<summary><strong>3. COUNT(*)、COUNT(col)、COUNT(DISTINCT col) 有什麼不同？</strong></summary>
+
+`COUNT(*)` 數所有列；`COUNT(col)` 只數該欄不是 NULL 的列；`COUNT(DISTINCT col)` 數不重複的非 NULL 值有幾種。（第 3 章）
+</details>
+
+<details>
+<summary><strong>4. INNER JOIN、LEFT JOIN、FULL OUTER JOIN 的差別？</strong></summary>
+
+INNER 只留兩邊都對得上的列；LEFT 保留左表每一列，右表對不上填 NULL；FULL OUTER 兩邊都全部保留。追問常見：LEFT JOIN 時右表的條件放在 WHERE 會怎樣？答：會把右表是 NULL 的列篩掉，等於變成 INNER JOIN，要放在 ON。（第 4 章）
+</details>
+
+<details>
+<summary><strong>5. UNION 和 UNION ALL 的差別？</strong></summary>
+
+UNION 會去除重複的列，UNION ALL 全部保留。UNION 要多做一次比對，比較慢；沒有去重需求時用 UNION ALL。（第 4 章）
+</details>
+
+<details>
+<summary><strong>6. 為什麼 NOT IN 遇到 NULL 會出問題？</strong></summary>
+
+`x NOT IN (a, b, NULL)` 等於 `x <> a AND x <> b AND x <> NULL`，而 `x <> NULL` 的結果是「不知道」，整個條件就不可能成立，一筆都不會留下。子查詢可能有 NULL 時改用 NOT EXISTS。（第 2、4 章）
+</details>
+
+<details>
+<summary><strong>7. ROW_NUMBER、RANK、DENSE_RANK 的差別？</strong></summary>
+
+同分時：ROW_NUMBER 照樣給不同的編號（1、2、3、4）；RANK 同名次但下一名跳號（1、2、2、4）；DENSE_RANK 同名次不跳號（1、2、2、3）。（第 5 章）
+</details>
+
+<details>
+<summary><strong>8. 視窗函數和 GROUP BY 的差別？</strong></summary>
+
+GROUP BY 把每組壓成一列；視窗函數保留每一列，把組內的計算結果貼在旁邊。所以要「每一列和它所在組的總數比較」時用視窗函數。（第 5 章）
+</details>
+
+<details>
+<summary><strong>9. 什麼是 fan-out？怎麼避免？</strong></summary>
+
+一對多 JOIN 之後，「一」那邊的值被複製到多列，加總時重複計算。避免方式：JOIN 前想清楚顆粒度；金額在原本的顆粒度加總；先把「多」的那邊彙總到相同顆粒度再 JOIN；JOIN 前後核對總數。（第 4、6 章）
+</details>
+
+<details>
+<summary><strong>10. 快照表和流量（天級）表有什麼不同？</strong></summary>
+
+流量表記錄一段期間「發生了多少」（營收、單數），可以跨時間加總；快照表記錄某個時間點「當下是什麼」（餘額、等級），不能跨時間加總，只能取某個時間點或取平均。另外，不重複人數不能從比較細的彙總再加總。（第 6 章）
+</details>
+
+<details>
+<summary><strong>11. 一句 SQL 在大表上很慢，你會怎麼處理？</strong></summary>
+
+先用 EXPLAIN 看執行計畫，找出最花時間、處理最多列的步驟。常見的改善：只選需要的欄位；篩選分區欄位、篩選條件不要包函數；先篩選、先彙總再 JOIN；檢查有沒有 fan-out 或不必要的 DISTINCT；重複使用的中間結果存成表。（第 10 章）
+</details>
+
+<details>
+<summary><strong>12. 你算的數字和別人的不一樣，你會怎麼查？</strong></summary>
+
+先對口徑（時間範圍、包含哪些狀態、指標的定義），再對範圍，再查 JOIN 有沒有 fan-out 或讓資料消失，最後才懷疑資料本身。把兩邊的數字拆細（每天、每店）比對，找出差在哪裡。（第 7 章）這題沒有標準答案，面試官想聽的是你有沒有一套有條理的方法。
+</details>
+
+## 面試實作題
+
+這些都是資料分析師面試很常出現的題型，換成島嶼咖啡的資料。
+
+export const ex1 = `SELECT product_name, price
+FROM products
+QUALIFY DENSE_RANK() OVER (ORDER BY price DESC) = 2;`;
+
+<SqlPlayground id="sql-ch12-ex1" solution={ex1}>
+**第 1 題：第二高**　售價**第二高**的商品是哪個（些）？列出名稱和價格。如果有好幾個商品同價，都要列出來。
+</SqlPlayground>
+
+export const ex2 = `SELECT order_no, COUNT(*) AS times
+FROM bronze.pos_orders_raw
+GROUP BY order_no
+HAVING COUNT(*) > 1;`;
+
+<SqlPlayground id="sql-ch12-ex2" solution={ex2}>
+**第 2 題：找重複**　`bronze.pos_orders_raw` 裡，哪些 `order_no` 出現超過一次？列出 `order_no` 和出現次數。
+</SqlPlayground>
+
+export const ex3 = `WITH days AS (
+    SELECT DISTINCT customer_id, CAST(order_time AS DATE) AS d
+    FROM orders
+    WHERE status = 'completed'
+      AND customer_id IS NOT NULL
+      AND order_time >= '2025-01-01'
+      AND order_time <  '2026-01-01'
+),
+grouped AS (
+    SELECT
+        customer_id,
+        d,
+        d - CAST(ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY d) AS INTEGER) AS grp
+    FROM days
+)
+SELECT customer_id, MIN(d) AS start_day, MAX(d) AS end_day, COUNT(*) AS streak_days
+FROM grouped
+GROUP BY customer_id, grp
+HAVING COUNT(*) >= 4;`;
+
+<SqlPlayground id="sql-ch12-ex3" solution={ex3}>
+**第 3 題：連續天數**　2025 年有哪些會員**連續 4 天以上**每天都有已完成的消費？列出 `customer_id`、連續的第一天、最後一天、連續天數。同一位會員有好幾段的話，每段各一列。
+
+提示：這題叫「gaps and islands」。把每位會員有消費的日期排好、編上 1、2、3……，再用「日期 − 編號」。連續的日期，相減的結果會一樣。
+</SqlPlayground>
+
+export const ex4 = `WITH sales AS (
+    SELECT p.product_name, SUM(oi.quantity * oi.unit_price) AS sales
+    FROM order_items AS oi
+    JOIN orders   AS o ON o.order_id   = oi.order_id
+    JOIN products AS p ON p.product_id = oi.product_id
+    WHERE o.status = 'completed'
+      AND o.order_time >= '2025-01-01'
+      AND o.order_time <  '2026-01-01'
+    GROUP BY p.product_name
+),
+cum AS (
+    SELECT
+        product_name,
+        sales,
+        SUM(sales) OVER (ORDER BY sales DESC) * 1.0 / SUM(sales) OVER () AS cum_share,
+        sales * 1.0 / SUM(sales) OVER ()                                  AS share
+    FROM sales
+)
+SELECT product_name, sales
+FROM cum
+WHERE cum_share - share < 0.8
+ORDER BY sales DESC;`;
+
+<SqlPlayground id="sql-ch12-ex4" ordered solution={ex4}>
+**第 4 題：80/20 法則**　2025 年已完成訂單中，把商品依銷售額（`quantity * unit_price`）由高到低排，**累計到 80% 的銷售額需要哪些商品**？列出商品名稱和銷售額，由高到低排列。包含讓累計比例剛好跨過 80% 的那一個商品。
+</SqlPlayground>
+
+export const ex5 = `SELECT COUNT(*) AS members
+FROM (
+    SELECT o.customer_id
+    FROM orders AS o
+    JOIN order_items AS oi ON oi.order_id = o.order_id
+    WHERE o.customer_id IS NOT NULL
+      AND o.status = 'completed'
+      AND oi.product_id IN (8, 11)
+    GROUP BY o.customer_id
+    HAVING COUNT(DISTINCT oi.product_id) = 2
+);`;
+
+<SqlPlayground id="sql-ch12-ex5" solution={ex5}>
+**第 5 題：同時買過**　有幾位會員**抹茶拿鐵**（`product_id = 8`）和**巴斯克乳酪蛋糕**（`product_id = 11`）**都買過**（不一定在同一張訂單）？只算已完成訂單。
+</SqlPlayground>
+
+export const ex6 = `WITH nov AS (
+    SELECT DISTINCT customer_id
+    FROM orders
+    WHERE status = 'completed' AND customer_id IS NOT NULL
+      AND order_time >= '2025-11-01' AND order_time < '2025-12-01'
+),
+dec AS (
+    SELECT DISTINCT customer_id
+    FROM orders
+    WHERE status = 'completed' AND customer_id IS NOT NULL
+      AND order_time >= '2025-12-01' AND order_time < '2026-01-01'
+)
+SELECT
+    COUNT(*)                                          AS nov_members,
+    COUNT(d.customer_id)                              AS retained,
+    ROUND(100.0 * COUNT(d.customer_id) / COUNT(*), 1) AS retention_pct
+FROM nov AS n
+LEFT JOIN dec AS d ON d.customer_id = n.customer_id;`;
+
+<SqlPlayground id="sql-ch12-ex6" solution={ex6}>
+**第 6 題：次月留存率**　2025 年 11 月有消費的會員中，有多少比例 12 月也有消費？輸出三個數字：11 月的會員數、其中 12 月也有消費的人數、留存率（%，**小數第 1 位**）。只算已完成訂單。
+</SqlPlayground>
+
+:::tip[面試寫 SQL 的技巧]
+- **先講思路再寫。** 「我會先找出每位會員有消費的日期，再用……」面試官在意你怎麼想，比語法是否完美更重要。
+- **主動問清楚口徑。** 「退款單要算嗎？同一天消費兩次算一天嗎？」問得好是加分，這正是第 7 章的取數思維。
+- **用 CTE 一步一步寫。** 好讀、好除錯，面試官也比較容易跟上。
+- **寫完說說怎麼驗證。** 「我會檢查結果的顆粒度，再抽查一位會員。」這句話會讓你和其他人很不一樣。
+:::
+
+## 恭喜走完整條路線
+
+從第一句 `SELECT * FROM stores` 到這裡，你已經會查資料、算數字、合併多張表、用視窗函數、看懂資料倉儲、拆解需求、清理資料、建立報表表，也知道怎麼確認數字是對的。
+
+接下來最好的練習，是**拿真實的問題來寫**：自己有興趣的公開資料集、課堂作業、實習或工作的需求。遇到新的語法再回來查速查表，遇到算不對的數字，回去看第 6、7 章。
+
+<Checklist
+	id="sql-ch12"
+	items={[
+		'12 題觀念題都能用自己的話回答',
+		'6 題實作題都答對',
+		'把速查表加入書籤，或印出來放在手邊',
+	]}
+/>
+
+<Quiz
+	id="sql-ch12"
+	title="總複習（5 題）"
+	questions={[
+		{
+			q: '下列哪一句會正確找出「從來沒下過單的會員」？orders.customer_id 有 NULL。',
+			options: [
+				'WHERE customer_id NOT IN (SELECT customer_id FROM orders)',
+				'WHERE NOT EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.customer_id)',
+				'INNER JOIN orders 後 WHERE order_id IS NULL',
+				'WHERE customer_id <> (SELECT customer_id FROM orders)',
+			],
+			answer: 1,
+			explain: 'NOT IN 遇到 NULL 會一筆都撈不到；INNER JOIN 已經把沒下單的人去掉了；第 4 個的子查詢會回傳很多列，不能拿來和單一值比較，執行時會報錯。NOT EXISTS 最安全。',
+		},
+		{
+			q: '天級表有每天的 revenue 和 order_count，全年客單價怎麼算？',
+			options: ['AVG(revenue / order_count)', 'SUM(revenue) / SUM(order_count)', 'AVG(revenue) / AVG(order_count) 一定錯', 'MAX(revenue) / MAX(order_count)'],
+			answer: 1,
+			explain: '每天的訂單數不同，平均的平均會讓訂單少的日子權重過高。要用總營收除以總訂單數。',
+		},
+		{
+			q: "時間欄位篩選 2025 年 3 月，最好的寫法是？",
+			options: [
+				"month(t) = 3 AND year(t) = 2025",
+				"t BETWEEN '2025-03-01' AND '2025-03-31'",
+				"t >= '2025-03-01' AND t < '2025-04-01'",
+				"CAST(t AS VARCHAR) LIKE '2025-03%'",
+			],
+			answer: 2,
+			explain: '半開區間不會漏掉 3/31 當天的資料，也不把欄位包在函數裡，大表上可以用到分區和索引。',
+		},
+		{
+			q: '每位會員只留最新一筆紀錄，標準寫法是？',
+			options: [
+				'GROUP BY customer_id 再 MAX(全部欄位)',
+				'ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY 時間 DESC) = 1',
+				'SELECT DISTINCT customer_id',
+				'ORDER BY 時間 DESC LIMIT 1',
+			],
+			answer: 1,
+			explain: '對每個欄位各取 MAX 會把不同列的值拼在一起；LIMIT 1 只會留下全部資料的一列。ROW_NUMBER 依 key 分組、依時間排序取第 1 筆才正確。',
+		},
+		{
+			q: '你的報表數字和主管手上的不一樣，最先該做的是？',
+			options: ['相信自己的 SQL', '確認雙方的口徑和範圍', '重新寫一次', '請資料工程師查資料'],
+			answer: 1,
+			explain: '數字對不上，大多是定義不同。先對齊口徑，再把數字拆細比對。',
+		},
+	]}
+/>

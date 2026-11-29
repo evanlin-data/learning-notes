@@ -1,0 +1,462 @@
+---
+title: 8 資料清理：從 bronze 到 silver
+description: 親手把一份髒的原始訂單資料清乾淨：去重、統一寫法、轉換金額和時間格式、處理空字串，最後和 silver 層核對。也介紹 JSON 欄位怎麼解析和炸開。
+---
+
+import Quiz from '../../../components/Quiz.astro';
+import Checklist from '../../../components/Checklist.astro';
+import SqlPlayground from '../../../components/SqlPlayground.astro';
+
+**實務**，約 2.5 小時。
+
+:::note[本章目標]
+前面幾章用的 `silver` 資料都已經被清理好了。這章換你當資料工程師：把 `bronze.pos_orders_raw`（2025 年第 4 季從 POS 系統匯出的原始訂單）清乾淨，最後和 `silver.orders` 比對，證明你清出來的結果是對的。
+:::
+
+## 先看看資料有多髒
+
+清理之前，先**全面體檢**。不要一看到問題就開始改，先把所有問題列出來：
+
+export const q1 = `SELECT * FROM bronze.pos_orders_raw LIMIT 20;`;
+
+<SqlPlayground sql={q1} />
+
+注意到了嗎？所有欄位都是文字（`VARCHAR`），金額有 `NT$140`、`135.0`，時間有好幾種格式。原始層常常這樣：系統怎麼吐，就怎麼存。
+
+DuckDB 的 `SUMMARIZE` 可以一次看每個欄位的概況：
+
+export const q2 = `SUMMARIZE bronze.pos_orders_raw;`;
+
+<SqlPlayground sql={q2} />
+
+接著逐一檢查。第一個問題：**有沒有重複？**
+
+export const q3 = `SELECT
+    COUNT(*)                 AS row_count,
+    COUNT(DISTINCT order_no) AS distinct_orders
+FROM bronze.pos_orders_raw;`;
+
+<SqlPlayground sql={q3} />
+
+3,307 列，但只有 3,194 張不同的訂單，代表有 113 列是重複的。看看重複的長什麼樣子：
+
+export const q4 = `SELECT *
+FROM bronze.pos_orders_raw
+WHERE order_no IN (
+    SELECT order_no FROM bronze.pos_orders_raw
+    GROUP BY order_no HAVING COUNT(*) > 1
+)
+ORDER BY order_no, ingested_at
+LIMIT 10;`;
+
+<SqlPlayground sql={q4} />
+
+內容一模一樣，只有 `ingested_at`（匯入時間）不同：這是系統重送造成的。
+
+第二個問題：**文字欄位的寫法一致嗎？** 對每個分類欄位做 `SELECT DISTINCT`（第 2 章的習慣）：
+
+export const q5 = `SELECT store, COUNT(*) AS rows
+FROM bronze.pos_orders_raw
+GROUP BY store
+ORDER BY store;`;
+
+<SqlPlayground sql={q5} />
+
+同一間店有三四種寫法：中文、英文、前後多了空白（注意 ` 信義店` 前面的空格）、名稱長短不一。把 `store` 換成 `status`、`channel` 再查一次，也會發現 `COMPLETED`、`Completed`、`done` 混在一起。
+
+把找到的問題整理成清單：
+
+| 欄位 | 問題 | 處理方式 |
+|---|---|---|
+| 整列 | 系統重送造成重複 | 每個 `order_no` 只留最早匯入的一筆 |
+| `order_no` | 有 `POS-` 前綴 | 去掉前綴，轉成整數 |
+| `member_no` | 有 NULL、也有空字串 `''`；格式是 `C00012` | 空字串當成 NULL；去掉 `C`，轉成整數 |
+| `store` | 中英文、空白、簡稱混用 | `TRIM` 去空白，再對照成門市編號 |
+| `order_ts` | 三種時間格式 | 依序嘗試每種格式 |
+| `channel` | 大小寫不一 | 統一轉小寫 |
+| `amount` | 有 `NT$`、`.0`、千分位逗號 | 只留數字和小數點，再轉成整數 |
+| `status` | 7 種寫法 | 對照成 `completed` / `refunded` |
+
+## 一步一步清理
+
+### 1. 去重：保留最早匯入的一筆
+
+第 5 章的「去重取一筆」句型又出現了：
+
+export const q6 = `SELECT COUNT(*) AS rows_after_dedup
+FROM (
+    SELECT *
+    FROM bronze.pos_orders_raw
+    QUALIFY ROW_NUMBER() OVER (PARTITION BY order_no ORDER BY ingested_at) = 1
+);`;
+
+<SqlPlayground sql={q6} />
+
+剩下 3,194 列，和不重複的訂單數一樣。
+
+### 2. 文字：TRIM、LOWER、對照表
+
+export const q7 = `SELECT DISTINCT
+    store,
+    '[' || store || ']'      AS with_brackets,   -- 用括號把空白現形
+    TRIM(store)              AS trimmed,
+    CASE TRIM(store)
+        WHEN '信義店' THEN 1 WHEN 'XINYI'      THEN 1
+        WHEN '大安店' THEN 2 WHEN 'DAAN'       THEN 2
+        WHEN '板橋店' THEN 3 WHEN '板橋'       THEN 3
+        WHEN '西屯店' THEN 4 WHEN '台中西屯店' THEN 4
+        WHEN '中西店' THEN 5 WHEN '台南中西店' THEN 5
+        WHEN '苓雅店' THEN 6 WHEN 'LINGYA'     THEN 6
+    END                      AS store_id
+FROM bronze.pos_orders_raw
+ORDER BY store_id;`;
+
+<SqlPlayground sql={q7} />
+
+- `TRIM()` 去掉前後空白，`LOWER()`／`UPPER()` 統一大小寫。
+- `'[' || store || ']'` 是一個小技巧：`||` 把文字接起來，前後加上括號，看不見的空白就現形了。
+- 寫法很多時，用 `CASE` 對照成標準值。**故意不寫 `ELSE`**：遇到沒看過的新寫法會變成 NULL，等一下的檢查就會抓到它，而不是被默默歸到某一間店。
+
+:::tip[對照很多時，用對照表]
+如果對照有幾十種，寫在 `CASE` 裡很難維護。實務上會建一張對照表（例如 `store_alias`：別名 → 門市編號），用 JOIN 對照。新增寫法時只要加一列資料，不用改 SQL。
+:::
+
+狀態欄位也一樣，先轉小寫，再歸類：
+
+export const q8 = `SELECT
+    status,
+    CASE
+        WHEN LOWER(status) IN ('completed', 'done') THEN 'completed'
+        WHEN LOWER(status) LIKE 'refund%'           THEN 'refunded'
+    END AS status_clean,
+    COUNT(*) AS rows
+FROM bronze.pos_orders_raw
+GROUP BY status
+ORDER BY status_clean, rows DESC;`;
+
+<SqlPlayground sql={q8} />
+
+### 3. 空字串和 NULL
+
+`member_no` 有兩種「沒有值」：NULL 和空字串 `''`。對 SQL 來說它們完全不同，`COUNT(member_no)` 會把空字串算進去：
+
+export const q9 = `SELECT
+    COUNT(*)                          AS rows,
+    COUNT(member_no)                  AS not_null,        -- 空字串也算「有值」
+    COUNT(NULLIF(TRIM(member_no), '')) AS real_members     -- 空字串轉成 NULL 後才不算
+FROM bronze.pos_orders_raw;`;
+
+<SqlPlayground sql={q9} />
+
+`NULLIF(a, b)` 的意思是「如果 a 等於 b，就回傳 NULL，否則回傳 a」，是把空字串統一成 NULL 的標準寫法。
+
+接著把 `C00012` 變成整數 `12`：`substr(文字, 2)` 從第 2 個字開始取，再轉型。
+
+### 4. 轉換型別：CAST 和 TRY_CAST
+
+金額要先把 `NT$`、逗號去掉，才能轉成數字。`regexp_replace` 可以用正規表示式把「不是數字也不是小數點的字」全部換成空字串：
+
+export const q10 = `SELECT DISTINCT
+    amount,
+    regexp_replace(amount, '[^0-9.]', '', 'g')                          AS digits_only,
+    CAST(CAST(regexp_replace(amount, '[^0-9.]', '', 'g') AS DECIMAL(10, 1)) AS INTEGER) AS amount_int
+FROM bronze.pos_orders_raw
+WHERE amount NOT SIMILAR TO '[0-9]+'      -- 只看有問題的
+LIMIT 10;`;
+
+<SqlPlayground sql={q10} />
+
+為什麼要先轉 `DECIMAL` 再轉 `INTEGER`？因為 `'135.0'` 直接轉整數會失敗。
+
+`CAST` 遇到轉不過去的值會**讓整句 SQL 報錯**；`TRY_CAST` 則會回傳 NULL，讓查詢繼續跑：
+
+export const q11 = `SELECT
+    TRY_CAST('120'    AS INTEGER) AS ok,
+    TRY_CAST('NT$120' AS INTEGER) AS failed_becomes_null;`;
+
+<SqlPlayground sql={q11} />
+
+清理時常用 `TRY_CAST`，再去檢查有哪些變成 NULL，把它們當成「需要處理的新問題」。
+
+:::note[Databricks 寫法]
+Databricks 也有 `try_cast`；正規表示式取代是 `regexp_replace(amount, '[^0-9.]', '')`（不需要第四個參數）。
+:::
+
+### 5. 時間：多種格式依序嘗試
+
+`strptime(文字, 格式)` 把文字照指定的格式解析成時間；`try_strptime` 失敗時回傳 NULL。搭配 `COALESCE`（回傳第一個不是 NULL 的值），就能依序嘗試好幾種格式：
+
+export const q12 = `SELECT DISTINCT ON (fmt)
+    order_ts,
+    CASE
+        WHEN order_ts LIKE '____-__-__ %' THEN 'ISO'
+        WHEN order_ts LIKE '%/%'          THEN '斜線'
+        ELSE '連在一起'
+    END AS fmt,
+    COALESCE(
+        try_strptime(order_ts, '%Y-%m-%d %H:%M:%S'),   -- 2025-10-01 08:15:22
+        try_strptime(order_ts, '%Y/%m/%d %H:%M'),      -- 2025/10/1 8:15
+        try_strptime(order_ts, '%Y%m%d%H%M%S')         -- 20251001081522
+    ) AS order_time
+FROM bronze.pos_orders_raw;`;
+
+<SqlPlayground sql={q12} />
+
+格式代碼：`%Y` 四位數年、`%m` 月、`%d` 日、`%H` 小時、`%M` 分鐘、`%S` 秒。注意斜線格式只到「分」，秒數在原始資料就已經遺失了，清理也救不回來。這種時候要在文件裡註明。
+
+:::note[Databricks 寫法]
+Databricks 用 `to_timestamp(文字, 'yyyy/M/d H:mm')` 這種 Java 風格的格式（`yyyy` 年、`MM` 月、`dd` 日、`HH` 時、`mm` 分），失敗時回傳 NULL 的版本是 `try_to_timestamp`。格式代碼和 DuckDB 不一樣，要特別注意大小寫：`MM` 是月、`mm` 是分。
+:::
+
+## 組合起來，並和 silver 核對
+
+把所有步驟寫成一串 CTE。最後一步最重要：**和 silver 層逐筆比對，證明清理結果是對的**。
+
+export const q13 = `WITH dedup AS (                 -- 1. 去重
+    SELECT *
+    FROM bronze.pos_orders_raw
+    QUALIFY ROW_NUMBER() OVER (PARTITION BY order_no ORDER BY ingested_at) = 1
+),
+cleaned AS (                    -- 2. 逐欄清理
+    SELECT
+        CAST(replace(order_no, 'POS-', '') AS INTEGER)                AS order_id,
+        TRY_CAST(substr(NULLIF(TRIM(member_no), ''), 2) AS INTEGER)   AS customer_id,
+        CASE TRIM(store)
+            WHEN '信義店' THEN 1 WHEN 'XINYI'      THEN 1
+            WHEN '大安店' THEN 2 WHEN 'DAAN'       THEN 2
+            WHEN '板橋店' THEN 3 WHEN '板橋'       THEN 3
+            WHEN '西屯店' THEN 4 WHEN '台中西屯店' THEN 4
+            WHEN '中西店' THEN 5 WHEN '台南中西店' THEN 5
+            WHEN '苓雅店' THEN 6 WHEN 'LINGYA'     THEN 6
+        END                                                           AS store_id,
+        COALESCE(
+            try_strptime(order_ts, '%Y-%m-%d %H:%M:%S'),
+            try_strptime(order_ts, '%Y/%m/%d %H:%M'),
+            try_strptime(order_ts, '%Y%m%d%H%M%S')
+        )                                                             AS order_time,
+        LOWER(channel)                                                AS channel,
+        CAST(CAST(regexp_replace(amount, '[^0-9.]', '', 'g') AS DECIMAL(10, 1)) AS INTEGER) AS total_amount,
+        CASE
+            WHEN LOWER(status) IN ('completed', 'done') THEN 'completed'
+            WHEN LOWER(status) LIKE 'refund%'           THEN 'refunded'
+        END                                                           AS status
+    FROM dedup
+)
+SELECT                          -- 3. 和 silver 逐筆比對
+    COUNT(*)                                                                    AS matched_orders,
+    (SELECT COUNT(*) FROM cleaned)                                              AS cleaned_orders,
+    (SELECT COUNT(*) FROM silver.orders WHERE order_time >= '2025-10-01')       AS silver_orders,
+    COUNT(*) FILTER (WHERE c.store_id     <> s.store_id)                        AS diff_store,
+    COUNT(*) FILTER (WHERE c.status       <> s.status)                          AS diff_status,
+    COUNT(*) FILTER (WHERE c.total_amount <> s.total_amount)                    AS diff_amount,
+    COUNT(*) FILTER (WHERE c.customer_id IS DISTINCT FROM s.customer_id)        AS diff_customer,
+    COUNT(*) FILTER (WHERE date_trunc('minute', c.order_time)
+                        <> date_trunc('minute', s.order_time))                  AS diff_time
+FROM cleaned AS c
+JOIN silver.orders AS s ON s.order_id = c.order_id;`;
+
+<SqlPlayground sql={q13} />
+
+三個訂單數都是 3,194，每個欄位的差異都是 0：你清出來的資料和 silver 層一模一樣。時間只比到「分」，因為斜線格式的秒數原本就遺失了。
+
+兩個新語法：
+
+- `COUNT(*) FILTER (WHERE ...)`：第 3 章提過的條件計數。
+- `IS DISTINCT FROM`：和 `<>` 一樣是「不相等」，但**把 NULL 當成一個普通的值來比**：`NULL IS DISTINCT FROM NULL` 是 false，`NULL IS DISTINCT FROM 5` 是 true。比對可能有 NULL 的欄位時一定要用它，用 `<>` 的話，NULL 的差異全部會被漏掉（又是第 2 章的 NULL 坑）。
+
+:::tip[清理完一定要有「品質檢查」]
+實務上，清理的 SQL 會每天自動執行。新的髒資料隨時會出現（例如 POS 加了一間新店，店名又是一種新寫法）。所以除了清理，還要寫檢查：
+
+- 清理後的關鍵欄位有沒有 NULL？（`store_id IS NULL` 代表出現了沒看過的店名）
+- 清理前後的筆數差異合理嗎？
+- 金額有沒有負數或離譜的值？
+
+有異常就發通知，而不是讓錯的資料默默流進報表。
+:::
+
+## JSON 欄位：解析和炸開
+
+App 事件表 `bronze.app_events_raw` 的 `payload` 欄位存的是 JSON 文字：
+
+```json
+{"customer_id": 334, "event": "add_to_cart", "device": "ios",
+ "items": [{"product_id": 17, "qty": 1}, {"product_id": 5, "qty": 2}]}
+```
+
+JSON 在原始層很常見：一個欄位塞了好幾個資訊，甚至還有清單。分析之前要把它「解開」。
+
+:::note[第一次執行會比較久]
+解析 JSON 要用到 DuckDB 的 JSON 擴充套件，第一次執行時瀏覽器會自動從 DuckDB 官網下載，要多等一兩秒。如果你的網路擋住了 duckdb.org（有些公司網路會），這一段會執行失敗，可以換個網路，或[在電腦上安裝 DuckDB](https://duckdb.org/docs/installation/)，下載[練習資料集](../dataset/)的 `bronze.app_events_raw.csv` 來練習。
+:::
+
+### 取出單一欄位
+
+`->>` 從 JSON 裡取出某個鍵的值，結果是文字；要當數字用，再 `CAST`：
+
+export const j1 = `SELECT
+    event_id,
+    payload ->> 'event'                     AS event,        -- ->> 取出文字
+    payload ->> 'device'                    AS device,
+    CAST(payload ->> 'customer_id' AS INT)  AS customer_id
+FROM bronze.app_events_raw
+LIMIT 10;`;
+
+<SqlPlayground sql={j1} />
+
+另一個箭頭 `->`（只有一個 `>`）取出的值還是 JSON，適合用在還要往下拆的清單或物件，例如下面的 `items`。
+
+### 把清單「炸開」成多列
+
+一個加入購物車的事件可能有好幾個商品，`items` 是一個清單。要分析「哪些商品最常被加入購物車」，得先把清單**炸開**（explode）：清單裡有幾個元素，就變成幾列。先看看炸開前後的樣子：
+
+export const j2 = `SELECT
+    e.event_id,
+    e.payload -> 'items'                    AS items_json,   -- 炸開前：一列一個清單
+    i.value                                 AS item,         -- 炸開後：一列一個商品
+    CAST(i.value ->> 'product_id' AS INT)   AS product_id,
+    CAST(i.value ->> 'qty' AS INT)          AS qty
+FROM bronze.app_events_raw AS e,
+     json_each(e.payload -> 'items') AS i                    -- 每個 item 變成一列
+WHERE e.event_id = 'e001409';`;
+
+<SqlPlayground sql={j2} />
+
+同一個 `event_id` 變成兩列，因為它的清單裡有兩個商品。`json_each` 會把清單裡的每個元素變成一列，元素本身放在 `value` 欄位。
+
+接著就能照平常的方式 JOIN 和彙總：
+
+export const j3 = `SELECT
+    p.product_name,
+    SUM(CAST(i.value ->> 'qty' AS INT)) AS qty
+FROM bronze.app_events_raw AS e,
+     json_each(e.payload -> 'items') AS i
+JOIN products AS p
+  ON p.product_id = CAST(i.value ->> 'product_id' AS INT)
+WHERE e.payload ->> 'event' = 'add_to_cart'
+GROUP BY p.product_name
+ORDER BY qty DESC, p.product_name   -- 第 5 名有好幾個商品同分，加上名稱讓結果固定
+LIMIT 5;`;
+
+<SqlPlayground sql={j3} />
+
+### Databricks 寫法
+
+我實習時第一次接觸 JSON，就是 mentor 要我學怎麼把一張活動表的 JSON 欄位「炸開」。Databricks 的寫法：
+
+```sql
+-- 取出單一欄位：兩種寫法
+SELECT get_json_object(payload, '$.event') AS event FROM app_events_raw;
+SELECT payload:event AS event FROM app_events_raw;        -- Databricks 專用的冒號語法
+
+-- 先用 from_json 照指定的結構解析，再用 explode 炸開清單
+SELECT
+    e.event_id,
+    item.product_id,
+    item.qty
+FROM app_events_raw AS e
+LATERAL VIEW explode(
+    from_json(e.payload:items, 'ARRAY<STRUCT<product_id: INT, qty: INT>>')
+) AS item;
+```
+
+:::caution[炸開之後，顆粒度變了]
+炸開前，一列是一個事件；炸開後，一列是「一個事件的一個商品」。如果事件上還有其他數字（例如這次結帳的總金額），炸開後會跟著被複製到每一列，直接加總就會虛高。這就是第 4 章講的 fan-out。我實習時看過的那張活動表，把每位客戶依商品和持倉時間炸開之後，入金這種「每位客戶只有一個值」的欄位被複製了好幾份，要另外處理才能還原正確的總數。
+:::
+
+## 練習題
+
+export const ex1b = `WITH dedup AS (
+    SELECT *
+    FROM bronze.pos_orders_raw
+    QUALIFY ROW_NUMBER() OVER (PARTITION BY order_no ORDER BY ingested_at) = 1
+)
+SELECT
+    CASE
+        WHEN LOWER(status) IN ('completed', 'done') THEN 'completed'
+        WHEN LOWER(status) LIKE 'refund%'           THEN 'refunded'
+    END      AS status_clean,
+    COUNT(*) AS orders
+FROM dedup
+GROUP BY status_clean;`;
+
+<SqlPlayground id="sql-ch8-ex1" solution={ex1b}>
+**第 1 題**　**去重之後**，各種狀態（清理成 `completed`、`refunded` 兩種）各有幾張訂單？
+</SqlPlayground>
+
+export const ex2 = `SELECT COUNT(*) AS walk_in_orders
+FROM (
+    SELECT *
+    FROM bronze.pos_orders_raw
+    QUALIFY ROW_NUMBER() OVER (PARTITION BY order_no ORDER BY ingested_at) = 1
+)
+WHERE NULLIF(TRIM(member_no), '') IS NULL;`;
+
+<SqlPlayground id="sql-ch8-ex2" solution={ex2}>
+**第 2 題**　去重之後，有幾張訂單是**非會員**消費（`member_no` 是 NULL **或**空字串）？
+</SqlPlayground>
+
+export const ex3b = `WITH dedup AS (
+    SELECT *
+    FROM bronze.pos_orders_raw
+    QUALIFY ROW_NUMBER() OVER (PARTITION BY order_no ORDER BY ingested_at) = 1
+)
+SELECT SUM(CAST(CAST(regexp_replace(amount, '[^0-9.]', '', 'g') AS DECIMAL(10, 1)) AS INTEGER)) AS revenue
+FROM dedup
+WHERE TRIM(store) IN ('信義店', 'XINYI')
+  AND (LOWER(status) IN ('completed', 'done'));`;
+
+<SqlPlayground id="sql-ch8-ex3" solution={ex3b}>
+**第 3 題**　只用 bronze 的資料，算出信義店 2025 年 Q4 **已完成**訂單的營收（記得去重、統一店名、清理金額和狀態）。算完可以用 `silver.orders` 驗證你的答案。
+</SqlPlayground>
+
+export const ex4 = `SELECT
+    payload ->> 'coupon' AS coupon,
+    COUNT(*)             AS times
+FROM bronze.app_events_raw
+WHERE payload ->> 'event' = 'redeem_coupon'
+GROUP BY payload ->> 'coupon'
+ORDER BY times DESC;`;
+
+<SqlPlayground id="sql-ch8-ex4" ordered solution={ex4}>
+**第 4 題**　`redeem_coupon`（兌換優惠券）事件的 `payload` 裡有一個 `coupon` 欄位。每種優惠券各被兌換了幾次？由多到少排列。
+</SqlPlayground>
+
+<Checklist
+	id="sql-ch8"
+	items={[
+		'清理前先做體檢：重複、列舉值、NULL 與空字串、格式',
+		'會用 <code>TRIM</code>、<code>LOWER</code>、<code>NULLIF</code>、<code>TRY_CAST</code>、<code>regexp_replace</code>、<code>try_strptime</code>',
+		'清理完會和另一個來源逐欄核對，比對可能有 NULL 的欄位時用 <code>IS DISTINCT FROM</code>',
+		'4 題練習題都答對',
+	]}
+/>
+
+<Quiz
+	id="sql-ch8"
+	questions={[
+		{
+			q: "member_no 有 NULL 也有空字串 ''，COUNT(member_no) 會怎麼算？",
+			options: ['兩種都不算', '空字串會被算進去，NULL 不算', '兩種都算', '會報錯'],
+			answer: 1,
+			explain: "空字串是一個「有值」的文字，只是內容是空的。用 NULLIF(member_no, '') 先把空字串轉成 NULL，才會一致。",
+		},
+		{
+			q: 'CAST 和 TRY_CAST 的差別是？',
+			options: ['TRY_CAST 比較快', '轉換失敗時，CAST 讓整句報錯，TRY_CAST 回傳 NULL', 'TRY_CAST 只能轉日期', '沒有差別'],
+			answer: 1,
+			explain: '清理時常用 TRY_CAST 讓查詢跑完，再檢查哪些值變成 NULL，那些就是需要處理的新問題。',
+		},
+		{
+			q: '比對兩張表同一個欄位是否一致，欄位可能有 NULL，應該用什麼？',
+			options: ['a <> b', 'a != b', 'a IS DISTINCT FROM b', 'a NOT IN (b)'],
+			answer: 2,
+			explain: '只要有一邊是 NULL，a <> b 的結果就是「不知道」，差異會被漏掉。IS DISTINCT FROM 把 NULL 當成一般的值比較。',
+		},
+		{
+			q: '把店名對照成門市編號的 CASE，為什麼建議不寫 ELSE？',
+			options: ['ELSE 會讓 SQL 變慢', '遇到沒看過的新寫法會變成 NULL，品質檢查才抓得到', '語法規定', '沒有原因'],
+			answer: 1,
+			explain: '如果寫 ELSE 0 或 ELSE 1，新出現的寫法會被默默歸類，錯誤就流進報表了。讓它變成 NULL，再用檢查抓出來。',
+		},
+	]}
+/>

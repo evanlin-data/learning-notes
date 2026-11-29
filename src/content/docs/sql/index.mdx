@@ -1,0 +1,74 @@
+---
+title: SQL 從零到實戰
+description: 給資料分析新手的 SQL 學習路線：從第一個 SELECT 到資料倉儲、取數思維和 BI 實戰。每一章都能直接在網頁上執行 SQL。
+---
+
+import { LinkCard } from '@astrojs/starlight/components';
+import RouteMap from '../../../components/RouteMap.astro';
+import SqlPlayground from '../../../components/SqlPlayground.astro';
+
+**不用安裝任何東西，打開網頁就能寫 SQL。**
+
+這條路線是我在 BI 實習時一邊做需求、一邊踩坑整理出來的。前半段是語法，後半段是課本比較少教、但工作上天天遇到的東西：資料倉儲的分層、該查哪張表、數字為什麼對不上、怎麼把一個需求拆成 SQL。
+
+先試試看，按下「執行」：
+
+export const q1 = `-- 2025 年每間門市的營收，由高到低
+SELECT
+    s.store_name,
+    SUM(o.total_amount) AS revenue_2025
+FROM orders AS o
+JOIN stores AS s ON s.store_id = o.store_id
+WHERE o.status = 'completed'
+  AND o.order_time >= '2025-01-01'
+  AND o.order_time <  '2026-01-01'
+GROUP BY s.store_name
+ORDER BY revenue_2025 DESC;`;
+
+<SqlPlayground sql={q1} />
+
+看不懂沒關係，走完前四章你就能自己寫出這段。
+
+## 路線圖
+
+<RouteMap
+	prefix="sql-ch"
+	lines={[
+		{ key: 'base', color: '#0E8A8C', label: '語法線：會查、會算、會合併' },
+		{ key: 'core', color: '#3F4FC0', label: '進階線：CTE 與視窗函數' },
+		{ key: 'adv', color: '#C98A12', label: '實務線：像資料分析師一樣思考' },
+		{ key: 'end', color: '#B8325A', label: '終點：實戰與複習' },
+	]}
+	stations={[
+		{ n: 1, title: '開始之前：資料庫、資料表和 SQL', week: '入門', slug: 'getting-started', line: 'base', items: 4 },
+		{ n: 2, title: '基礎查詢：SELECT、WHERE、ORDER BY', week: '入門', slug: 'basic-query', line: 'base', items: 5 },
+		{ n: 3, title: '彙總與分組：GROUP BY、CASE WHEN', week: '入門', slug: 'aggregation', line: 'base', items: 4 },
+		{ n: 4, title: '多表查詢：JOIN、UNION、子查詢', week: '基礎', slug: 'joins', line: 'base', items: 4 },
+		{ n: 5, title: '進階技巧：CTE 與視窗函數', week: '進階', slug: 'advanced', line: 'core', items: 4 },
+		{ n: 6, title: '認識資料倉儲：分層、表的類型、顆粒度', week: '實務', slug: 'warehouse', line: 'adv', items: 4 },
+		{ n: 7, title: '取數思維：拆需求、對口徑、核對數字', week: '實務', slug: 'thinking', line: 'adv', items: 4 },
+		{ n: 8, title: '資料清理：從 bronze 到 silver', week: '實務', slug: 'cleaning', line: 'adv', items: 4 },
+		{ n: 9, title: '建立與修改資料：CREATE、INSERT、MERGE', week: '實務', slug: 'ddl-dml', line: 'adv', items: 4 },
+		{ n: 10, title: '效能與好的寫法', week: '實務', slug: 'performance', line: 'adv', items: 4 },
+		{ n: 11, title: 'BI 實戰：從 silver 做出 gold', week: '實戰', slug: 'bi-cases', line: 'end', items: 5 },
+		{ n: 12, title: '速查表與面試題', week: '複習', slug: 'cheatsheet', line: 'end', items: 3 },
+	]}
+/>
+
+完成某一章的「動手做」清單後，那一站的圓點會填滿。走完之後，還有一站[延伸：在 Databricks 上練習](databricks/)，把同一套資料搬到 Databricks 免費版，試試網頁上跑不了的 Delta Lake 功能。
+
+## 這條路線有什麼不一樣
+
+- **每段 SQL 都能直接執行。** 網頁裡內建一個真的資料庫（[DuckDB](https://duckdb.org/)），直接在你的瀏覽器裡跑，資料不會上傳到任何地方。改一改再執行，是學 SQL 最快的方法。
+- **一套資料用到底。** 全站都用同一間虛構的連鎖咖啡店「島嶼咖啡」的資料，不用每章重新理解資料長什麼樣子。資料也照實務的分層架構（bronze／silver／gold）設計，詳見[練習資料集](dataset/)。
+- **練習題會自動批改。** 寫完按「檢查答案」，會比對你的結果和答案，告訴你差在哪裡。
+- **標出實務上的差異。** 本站的語法以 DuckDB 為主，它和 PostgreSQL、Databricks（Spark SQL）很接近。遇到寫法不一樣的地方會特別標出來。
+- **常見錯誤都是真的。** 「改寫前 → 改寫後」的案例來自我實習時真的寫錯過的 SQL，已經全部改成咖啡店的情境。
+
+## 怎麼使用
+
+照順序走最好，每章大約 1–2 小時：讀概念 → 執行範例 → 自己改改看 → 做練習題 → 勾選「動手做」→ 小測驗。
+
+**適合誰：** 完全沒寫過 SQL 的人可以從第 1 章開始；會基本語法、想補實務觀念的人可以直接跳到第 6 章之後。
+
+<LinkCard title="開始第 1 章：資料庫、資料表和 SQL" description="約 1 小時，跑出你的第一句 SQL" href="getting-started/" />

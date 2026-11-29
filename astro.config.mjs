@@ -12,7 +12,7 @@ export default defineConfig({
 	integrations: [
 		starlight({
 			title: '學習筆記',
-			description: '給新手的繁體中文圖解教學：Git、GitHub、AI Agent。每篇都有圖解、可直接複製的指令、練習清單和小測驗。',
+			description: '給新手的繁體中文圖解教學：Git、GitHub、SQL、AI Agent。每篇都有圖解、可直接複製的指令或可在網頁上執行的程式、練習清單和小測驗。',
 			favicon: '/favicon.svg',
 			defaultLocale: 'root',
 			locales: {
@@ -26,12 +26,41 @@ export default defineConfig({
 			},
 			lastUpdated: true,
 			customCss: ['./src/styles/custom.css'],
+			head: [
+				{
+					// 網址少了結尾的 / 時自動補上（例如 npm run dev 印出的 http://localhost:4321/learning-notes）。
+					// 頁面裡的連結都是相對路徑，少了 / 會被瀏覽器解讀成上一層資料夾，點了就 404。
+					tag: 'script',
+					content:
+						"if(!location.pathname.endsWith('/')&&!/\\.[a-z0-9]+$/i.test(location.pathname))location.replace(location.pathname+'/'+location.search+location.hash)",
+				},
+			],
 			sidebar: [
 				{
 					label: 'Git & GitHub',
 					items: [
 						{ label: 'Git & GitHub 從零開始', slug: 'git/basics' },
 						{ label: 'Git Guides 重點整理', slug: 'git/guides' },
+					],
+				},
+				{
+					label: 'SQL 從零到實戰',
+					items: [
+						{ label: '路線總覽', slug: 'sql' },
+						{ label: '練習資料集：島嶼咖啡', slug: 'sql/dataset' },
+						{ label: '1 開始之前', slug: 'sql/getting-started' },
+						{ label: '2 基礎查詢', slug: 'sql/basic-query' },
+						{ label: '3 彙總與分組', slug: 'sql/aggregation' },
+						{ label: '4 多表查詢', slug: 'sql/joins' },
+						{ label: '5 CTE 與視窗函數', slug: 'sql/advanced' },
+						{ label: '6 認識資料倉儲', slug: 'sql/warehouse' },
+						{ label: '7 取數思維', slug: 'sql/thinking' },
+						{ label: '8 資料清理', slug: 'sql/cleaning' },
+						{ label: '9 建立與修改資料', slug: 'sql/ddl-dml' },
+						{ label: '10 效能與好的寫法', slug: 'sql/performance' },
+						{ label: '11 BI 實戰', slug: 'sql/bi-cases' },
+						{ label: '12 速查表與面試題', slug: 'sql/cheatsheet' },
+						{ label: '延伸：在 Databricks 上練習', slug: 'sql/databricks' },
 					],
 				},
 				{

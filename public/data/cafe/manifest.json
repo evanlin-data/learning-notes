@@ -1,0 +1,357 @@
+{
+  "name": "島嶼咖啡",
+  "version": 2,
+  "tables": [
+    {
+      "schema": "silver",
+      "table": "stores",
+      "file": "silver.stores.csv",
+      "rows": 6,
+      "description": "門市：每間店一列",
+      "columns": [
+        {
+          "name": "store_id",
+          "type": "INTEGER",
+          "description": "門市編號"
+        },
+        {
+          "name": "store_name",
+          "type": "VARCHAR",
+          "description": "門市名稱"
+        },
+        {
+          "name": "city",
+          "type": "VARCHAR",
+          "description": "縣市"
+        },
+        {
+          "name": "region",
+          "type": "VARCHAR",
+          "description": "區域（北部／中部／南部）"
+        },
+        {
+          "name": "opened_on",
+          "type": "DATE",
+          "description": "開幕日"
+        },
+        {
+          "name": "seats",
+          "type": "INTEGER",
+          "description": "座位數"
+        }
+      ]
+    },
+    {
+      "schema": "silver",
+      "table": "products",
+      "file": "silver.products.csv",
+      "rows": 20,
+      "description": "商品：每個品項一列，price 是目前售價",
+      "columns": [
+        {
+          "name": "product_id",
+          "type": "INTEGER",
+          "description": "商品編號"
+        },
+        {
+          "name": "product_name",
+          "type": "VARCHAR",
+          "description": "商品名稱"
+        },
+        {
+          "name": "category",
+          "type": "VARCHAR",
+          "description": "類別：coffee 咖啡、tea 茶飲、dessert 甜點、food 輕食"
+        },
+        {
+          "name": "price",
+          "type": "INTEGER",
+          "description": "目前售價（2025-07-01 起咖啡類漲價 10 元）"
+        },
+        {
+          "name": "launched_on",
+          "type": "DATE",
+          "description": "上市日"
+        },
+        {
+          "name": "is_active",
+          "type": "BOOLEAN",
+          "description": "是否還在販售"
+        }
+      ]
+    },
+    {
+      "schema": "silver",
+      "table": "customers",
+      "file": "silver.customers.csv",
+      "rows": 400,
+      "description": "會員：每位會員一列",
+      "columns": [
+        {
+          "name": "customer_id",
+          "type": "INTEGER",
+          "description": "會員編號"
+        },
+        {
+          "name": "customer_name",
+          "type": "VARCHAR",
+          "description": "會員姓名（虛構）"
+        },
+        {
+          "name": "gender",
+          "type": "VARCHAR",
+          "description": "性別：F、M，可能是空值"
+        },
+        {
+          "name": "birth_year",
+          "type": "INTEGER",
+          "description": "出生年，可能是空值"
+        },
+        {
+          "name": "city",
+          "type": "VARCHAR",
+          "description": "居住縣市"
+        },
+        {
+          "name": "signup_date",
+          "type": "DATE",
+          "description": "加入會員的日期"
+        },
+        {
+          "name": "email",
+          "type": "VARCHAR",
+          "description": "Email，可能是空值"
+        },
+        {
+          "name": "referrer_id",
+          "type": "INTEGER",
+          "description": "推薦人的會員編號，沒有推薦人是空值"
+        }
+      ]
+    },
+    {
+      "schema": "silver",
+      "table": "orders",
+      "file": "silver.orders.csv",
+      "rows": 22207,
+      "description": "訂單：每張訂單一列（customer_id 為空代表非會員）",
+      "columns": [
+        {
+          "name": "order_id",
+          "type": "INTEGER",
+          "description": "訂單編號"
+        },
+        {
+          "name": "customer_id",
+          "type": "INTEGER",
+          "description": "會員編號；非會員消費是空值"
+        },
+        {
+          "name": "store_id",
+          "type": "INTEGER",
+          "description": "門市編號"
+        },
+        {
+          "name": "order_time",
+          "type": "TIMESTAMP",
+          "description": "下單時間"
+        },
+        {
+          "name": "channel",
+          "type": "VARCHAR",
+          "description": "通路：dine_in 內用、takeaway 外帶、delivery 外送"
+        },
+        {
+          "name": "payment_method",
+          "type": "VARCHAR",
+          "description": "付款方式：cash 現金、credit_card 信用卡、mobile_pay 行動支付"
+        },
+        {
+          "name": "status",
+          "type": "VARCHAR",
+          "description": "狀態：completed 已完成、refunded 已退款"
+        },
+        {
+          "name": "discount",
+          "type": "INTEGER",
+          "description": "折扣金額"
+        },
+        {
+          "name": "total_amount",
+          "type": "INTEGER",
+          "description": "實付金額 = 明細小計 − 折扣"
+        }
+      ]
+    },
+    {
+      "schema": "silver",
+      "table": "order_items",
+      "file": "silver.order_items.csv",
+      "rows": 40275,
+      "description": "訂單明細：每張訂單的每個品項一列",
+      "columns": [
+        {
+          "name": "order_id",
+          "type": "INTEGER",
+          "description": "訂單編號"
+        },
+        {
+          "name": "line_no",
+          "type": "INTEGER",
+          "description": "明細序號"
+        },
+        {
+          "name": "product_id",
+          "type": "INTEGER",
+          "description": "商品編號"
+        },
+        {
+          "name": "quantity",
+          "type": "INTEGER",
+          "description": "數量"
+        },
+        {
+          "name": "unit_price",
+          "type": "INTEGER",
+          "description": "當時的單價（可能和現在的售價不同）"
+        }
+      ]
+    },
+    {
+      "schema": "gold",
+      "table": "dws_store_sales_daily",
+      "file": "gold.dws_store_sales_daily.csv",
+      "rows": 3839,
+      "description": "門市每日營收（天級表）：門市 × 日一列，只算已完成訂單",
+      "columns": [
+        {
+          "name": "sale_date",
+          "type": "DATE",
+          "description": "日期"
+        },
+        {
+          "name": "store_id",
+          "type": "INTEGER",
+          "description": "門市編號"
+        },
+        {
+          "name": "order_count",
+          "type": "INTEGER",
+          "description": "已完成訂單數"
+        },
+        {
+          "name": "member_count",
+          "type": "INTEGER",
+          "description": "來店會員數（不重複）"
+        },
+        {
+          "name": "revenue",
+          "type": "INTEGER",
+          "description": "營收"
+        }
+      ]
+    },
+    {
+      "schema": "gold",
+      "table": "member_snapshot_monthly",
+      "file": "gold.member_snapshot_monthly.csv",
+      "rows": 5409,
+      "description": "會員月底快照（快照表）：月底 × 會員一列",
+      "columns": [
+        {
+          "name": "snapshot_date",
+          "type": "DATE",
+          "description": "快照日（每月最後一天）"
+        },
+        {
+          "name": "customer_id",
+          "type": "INTEGER",
+          "description": "會員編號"
+        },
+        {
+          "name": "member_level",
+          "type": "VARCHAR",
+          "description": "當時的等級：regular 一般、silver 銀卡、gold 金卡"
+        },
+        {
+          "name": "points_balance",
+          "type": "INTEGER",
+          "description": "當時的點數餘額"
+        }
+      ]
+    },
+    {
+      "schema": "bronze",
+      "table": "pos_orders_raw",
+      "file": "bronze.pos_orders_raw.csv",
+      "rows": 3307,
+      "description": "POS 原始訂單（2025 Q4）：未清理，有重複與格式不一致",
+      "columns": [
+        {
+          "name": "order_no",
+          "type": "VARCHAR",
+          "description": "POS 單號"
+        },
+        {
+          "name": "member_no",
+          "type": "VARCHAR",
+          "description": "會員卡號，可能是空值或空字串"
+        },
+        {
+          "name": "store",
+          "type": "VARCHAR",
+          "description": "門市名稱（寫法不一致）"
+        },
+        {
+          "name": "order_ts",
+          "type": "VARCHAR",
+          "description": "下單時間（文字，格式不一致）"
+        },
+        {
+          "name": "channel",
+          "type": "VARCHAR",
+          "description": "通路（大小寫不一致）"
+        },
+        {
+          "name": "amount",
+          "type": "VARCHAR",
+          "description": "金額（文字，可能有 NT$ 或千分位）"
+        },
+        {
+          "name": "status",
+          "type": "VARCHAR",
+          "description": "狀態（寫法不一致）"
+        },
+        {
+          "name": "ingested_at",
+          "type": "TIMESTAMP",
+          "description": "匯入資料庫的時間"
+        }
+      ]
+    },
+    {
+      "schema": "bronze",
+      "table": "app_events_raw",
+      "file": "bronze.app_events_raw.csv",
+      "rows": 1500,
+      "description": "App 原始事件（2025-12）：payload 是 JSON 字串",
+      "columns": [
+        {
+          "name": "event_id",
+          "type": "VARCHAR",
+          "description": "事件編號"
+        },
+        {
+          "name": "event_time",
+          "type": "VARCHAR",
+          "description": "事件時間（ISO 8601 文字，含時區）"
+        },
+        {
+          "name": "payload",
+          "type": "VARCHAR",
+          "description": "事件內容（JSON 字串）"
+        }
+      ]
+    }
+  ]
+}

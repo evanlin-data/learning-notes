@@ -1,0 +1,330 @@
+---
+title: 6 認識資料倉儲：分層、表的類型、顆粒度
+description: 寫 SQL 的人該懂的資料庫知識：資料為什麼要分層、明細表／天級表／快照表／維度表怎麼用、顆粒度是什麼、該查哪張表，以及 Databricks 和 Delta Lake。
+---
+
+import Quiz from '../../../components/Quiz.astro';
+import Checklist from '../../../components/Checklist.astro';
+import Diagram from '../../../components/Diagram.astro';
+import SqlPlayground from '../../../components/SqlPlayground.astro';
+
+**實務**，約 2.5 小時。
+
+:::note[本章目標]
+學校和線上課程很少教、但進公司第一週就會遇到的東西：公司裡有成千上萬張表，該查哪一張？為什麼兩張表算出來的數字不一樣？這章不教怎麼「建」資料倉儲，而是教**寫 SQL 的人**怎麼看懂它、用對它。
+:::
+
+## 我實習第一週的困惑
+
+剛進去實習時，我拿到一個資料平台的帳號，裡面有三層、幾百張表，名字都長得很像：`xxx_daily`、`dim_xxx`、`dws_xxx_metrics_daily`……同一個「入金金額」好像在好幾張表都有。第一個需求我花了半天在找表，最後還找錯了，因為我不知道：
+
+- 資料是**分層**的，不同層的表用途不一樣；
+- 表有不同的**類型**，有的可以加總、有的不行；
+- 每張表都有它的**顆粒度**，JOIN 錯了數字就會跑掉。
+
+後來我發現，懂這些比會寫複雜的語法更重要。這章就是我希望當時有人先教我的東西。
+
+## 為什麼資料要分層
+
+如果分析師直接查各系統吐出來的原始資料，會遇到：同一筆訂單被系統重送了兩次、店名有三種寫法、時間格式不統一……每個人各自清理一次，清的方式還不一樣，算出來的數字當然對不起來。
+
+所以資料團隊會把資料整理成好幾層，越往上越乾淨、越好用：
+
+<Diagram name="sql-layers" caption="分層架構（Medallion Architecture）：bronze → silver → gold" />
+
+| 層 | 放什麼 | 誰會用 |
+|---|---|---|
+| **bronze**（原始層） | 系統原封不動的資料，保留所有髒東西，出問題時可以回頭查 | 資料工程師 |
+| **silver**（清理層） | 去重、統一格式、型別正確的明細 | 分析師查細節、做新的指標 |
+| **gold**（應用層） | 照業務需求彙總好的表，例如每日營收、會員快照 | 報表、儀表板、大部分的取數需求 |
+
+這種三層的設計叫 **Medallion Architecture**（獎牌架構），Databricks 讓這個名稱流行起來，現在很多公司都用。
+
+:::note[每家公司的名字不一樣，概念一樣]
+你可能會看到：
+
+- **Bronze / Silver / Gold**：最常見的命名。有些公司會再多一層，或改用別的名字。
+- **ODS → DWD → DWS → ADS**：中文圈資料倉儲常見的分法，大致是原始資料 → 明細 → 彙總 → 應用。表名常帶這些前綴，例如 `dws_` 開頭代表彙總層的表。
+- **raw / staging / mart**：也很常見，`mart`（資料集市）通常是給特定部門用的彙總表。
+
+名字不重要，重要的是：**拿到一張表，先搞清楚它在哪一層、經過什麼處理**。
+:::
+
+本站的練習資料就是照這個架構設計的，可以到[練習資料集](../dataset/)看三層各有哪些表。
+
+## 表的四種類型
+
+除了分層，表還有**類型**。這是決定「能不能加總」的關鍵：
+
+<Diagram name="sql-table-types" caption="四種常見的表：明細、天級、快照、維度" />
+
+### 1. 明細表：發生的每一件事
+
+`silver.orders`、`silver.order_items` 每一列都是一件發生過的事。資料最細、最完整，金額可以放心加總。缺點是大：真實公司的明細表動輒幾十億列，每次都從明細算，又慢又貴。
+
+### 2. 天級表：每天發生了多少
+
+`gold.dws_store_sales_daily` 的每一列是「一間門市、一天」的彙總。它是從明細算好的，查起來快很多：
+
+export const q1 = `-- 2025 年每間門市的營收：查天級表，只要掃 2,000 多列
+SELECT store_id, SUM(revenue) AS revenue, SUM(order_count) AS orders
+FROM gold.dws_store_sales_daily
+WHERE sale_date >= '2025-01-01'
+  AND sale_date <  '2026-01-01'
+GROUP BY store_id
+ORDER BY store_id;`;
+
+<SqlPlayground sql={q1} />
+
+營收、訂單數這種「流量」指標，可以跨天加總：每天的營收加起來就是全年營收。
+
+**但不是每個欄位都能加總。** `member_count` 是「當天來店的不重複會員數」：
+
+export const q2 = `-- ❌ 把每天的不重複會員數加起來，當成 12 月的不重複會員數
+SELECT SUM(member_count) AS members_dec
+FROM gold.dws_store_sales_daily
+WHERE sale_date >= '2025-12-01';`;
+
+<SqlPlayground sql={q2} />
+
+export const q3 = `-- ✅ 不重複人數要回到明細重新算
+SELECT COUNT(DISTINCT customer_id) AS members_dec
+FROM orders
+WHERE status = 'completed'
+  AND order_time >= '2025-12-01'
+  AND order_time <  '2026-01-01';`;
+
+<SqlPlayground sql={q3} />
+
+478 和 222 差了一倍多。同一位會員如果 12 月來了 5 天，在天級表裡就會被數 5 次。**不重複的計數（`COUNT(DISTINCT)`）不能從比較細的彙總再加總**，要回到明細重算。
+
+### 3. 快照表：某個時間點的狀態
+
+`gold.member_snapshot_monthly` 記錄每位會員**每個月底當下**的等級和點數餘額。點數餘額是「存量」：它是某個時間點的狀態，不是發生了多少。
+
+export const q4 = `-- ❌ 把 2025 年每個月底的點數餘額加起來
+SELECT SUM(points_balance) AS points
+FROM gold.member_snapshot_monthly
+WHERE snapshot_date >= '2025-01-01';`;
+
+<SqlPlayground sql={q4} />
+
+export const q5 = `-- ✅ 存量要取某一個時間點：2025 年底流通在外的點數
+SELECT SUM(points_balance) AS points
+FROM gold.member_snapshot_monthly
+WHERE snapshot_date = '2025-12-31';`;
+
+<SqlPlayground sql={q5} />
+
+一百七十萬和不到二十萬。就像你的存款：把每個月底的餘額加起來，不會是你的存款，只是一個沒有意義的數字。**快照表不能跨時間加總**，要嘛取某一天（月底、年底），要嘛取平均（例如「平均每月底的流通點數」）。
+
+### 4. 維度表：這是誰
+
+`stores`、`products`、`customers` 描述「這個東西是誰」：門市在哪個城市、商品是什麼類別。它們提供切分資料的角度，本身通常不拿來加總。
+
+維度表有一個很容易忽略的特性：**它通常只存「現在」的樣子。** 商品的 `price` 是現在的售價（2025 年 7 月漲過價），會員的 `city` 是現在住的城市。所以：
+
+- 算營收要用訂單明細上的 `unit_price`（當時的價格），不能用 `products.price` 乘數量。
+- 問「**6 月底**有幾位金卡會員」，要查 6 月底的快照，不能看會員現在的等級：
+
+export const q6 = `-- 6 月底的等級分布要查 6 月底的快照
+SELECT member_level, COUNT(*) AS members
+FROM gold.member_snapshot_monthly
+WHERE snapshot_date = '2025-06-30'
+GROUP BY member_level
+ORDER BY members DESC;`;
+
+<SqlPlayground sql={q6} />
+
+6 月底的金卡會員是 68 位；到了 12 月底，其中有 12 位已經降級了。如果用年底的等級回推 6 月，答案就錯了。我實習時也是這樣被提醒的：**需要某個歷史時間點的狀態，就要用快照。**
+
+## 顆粒度：每一列代表什麼
+
+**顆粒度**（grain）就是「這張表（或這個查詢結果）的一列代表什麼」。它是整章最重要的觀念：
+
+| 表 | 顆粒度 | 唯一的 key |
+|---|---|---|
+| `orders` | 一張訂單 | `order_id` |
+| `order_items` | 一張訂單的一個品項 | `order_id` + `line_no` |
+| `dws_store_sales_daily` | 一間門市的一天 | `sale_date` + `store_id` |
+| `member_snapshot_monthly` | 一位會員在一個月底 | `snapshot_date` + `customer_id` |
+
+為什麼重要？
+
+- **JOIN 會改變顆粒度。** 上一章的 fan-out 就是把「訂單」顆粒度的表接上「品項」顆粒度的表，訂單金額被複製了。
+- **JOIN 的條件要對齊顆粒度。** 天級表要用「日期 + 門市」接，快照表要用「月底 + 會員」接。只用 `customer_id` 去接快照表，一位會員會對到 24 個月的快照，又是 fan-out。
+- **需求的顆粒度決定你從哪張表開始。** 要「每間店每天」，天級表剛好；要「每位會員」，就得從明細或快照來。
+
+用 SQL 驗證顆粒度：如果 `COUNT(*)` 等於 key 的不重複數，這組 key 就是唯一的。
+
+export const q7 = `SELECT
+    COUNT(*)                                  AS row_count,
+    COUNT(DISTINCT (snapshot_date, customer_id)) AS distinct_keys
+FROM gold.member_snapshot_monthly;`;
+
+<SqlPlayground sql={q7} />
+
+兩個數字一樣，代表 `snapshot_date + customer_id` 確實可以唯一識別一列。拿到一張不熟的表，先做這個檢查，可以省下很多麻煩。
+
+## 該查哪張表？
+
+我實習時整理出的心法：
+
+1. **先找 gold（彙總層）。** 如果有現成的天級表或報表表剛好符合需求的顆粒度，用它：快、而且口徑和其他報表一致。
+2. **gold 表達不了，才往 silver 找。** 例如需要「單筆金額超過 500 的訂單」、「每位會員第一次消費」這種明細層級的條件，彙總表已經沒有這些資訊了。
+3. **bronze 幾乎不直接用**，除非你在查資料本身有沒有問題。
+
+還有一個好習慣：**從不同層算同一個數字，互相核對。** gold 是從 silver 算出來的，兩邊應該一致：
+
+export const q8 = `SELECT
+    (SELECT SUM(revenue)
+     FROM gold.dws_store_sales_daily
+     WHERE sale_date >= '2025-01-01' AND sale_date < '2026-01-01') AS gold_revenue,
+    (SELECT SUM(total_amount)
+     FROM silver.orders
+     WHERE status = 'completed'
+       AND order_time >= '2025-01-01' AND order_time < '2026-01-01') AS silver_revenue;`;
+
+<SqlPlayground sql={q8} />
+
+一模一樣，代表你對這張 gold 表的理解（只算已完成訂單、日期是下單日）是對的。如果對不上，先別急著懷疑資料，**通常是口徑沒對齊**，下一章會專門講。
+
+## 三層命名：catalog.schema.table
+
+到目前為止，我們寫過 `orders`、`silver.orders`。其實完整的名字有三層：
+
+export const q9 = `SELECT COUNT(*) FROM cafe.silver.orders;`;
+
+<SqlPlayground sql={q9} />
+
+| 層級 | 這裡的例子 | 意思 |
+|---|---|---|
+| catalog（資料目錄） | `cafe` | 最上層，通常是一個環境或一個部門，例如 `prod`、`dev` |
+| schema（也叫 database） | `silver` | 資料夾，常用來分層或分主題 |
+| table | `orders` | 資料表 |
+
+Databricks 的 Unity Catalog、Snowflake、SQL Server 都是三層命名。公司裡 `prod`（正式）和 `dev`（開發）常常各有一份一樣名字的表，**寫完整的三層名字**，才不會查到測試資料還不知道。
+
+## Databricks 與 Delta Lake
+
+我實習時用的是 Databricks，順便介紹這個很多大公司在用的平台。
+
+- **Databricks** 是一個資料平台：你在網頁上的 Notebook 或 SQL 編輯器寫 SQL（或 Python），它在背後用 Spark 叢集處理大量資料。
+- **Spark SQL／Databricks SQL** 是它的 SQL 方言，和本站的 DuckDB 大部分寫法相同，`QUALIFY`、`date_trunc`、視窗函數都能用。
+- **Delta Lake** 是它主要的表格式。資料實際上是存在雲端儲存空間裡的 Parquet 檔案，Delta Lake 在上面加了一層交易紀錄，讓這些檔案可以像資料庫的表一樣安全地新增、修改。這種「用便宜的檔案儲存，做到資料庫的功能」的架構叫做 **Lakehouse**。
+
+Delta Lake 有幾個寫 SQL 時會碰到的功能。這些是 Databricks 的語法，本站的 DuckDB 不能執行，先看懂就好。想實際操作，可以照[延伸：在 Databricks 上練習](../databricks/)，在 Databricks 免費版上試一次：
+
+```sql
+-- 時光回溯：查這張表「昨天的樣子」或「第 12 版」
+-- 數字突然變了？先看看表本身有沒有被改過
+SELECT * FROM prod.gold.daily_sales TIMESTAMP AS OF '2025-12-01';
+SELECT * FROM prod.gold.daily_sales VERSION AS OF 12;
+
+-- 看這張表被誰、在什麼時候、做了什麼修改
+DESCRIBE HISTORY prod.gold.daily_sales;
+
+-- MERGE：有就更新、沒有就新增（第 9 章會在本站實際練習）
+MERGE INTO prod.gold.daily_sales AS t
+USING new_data AS s
+  ON t.sale_date = s.sale_date AND t.store_id = s.store_id
+WHEN MATCHED THEN UPDATE SET *
+WHEN NOT MATCHED THEN INSERT *;
+```
+
+時光回溯不是無限的：舊版本的資料會依保留設定被清掉，Databricks 預設建議只回溯最近 7 天內的版本。真的要救資料，動作要快。
+
+另外你可能會在 metadata 裡看到其他格式的表，例如 **Iceberg**（另一種和 Delta Lake 類似的開放表格式）或從 PostgreSQL 這類資料庫同步過來的表。對寫 SQL 的人來說，查詢語法大致相同，但更新頻率、可用的功能可能不一樣，用之前先問清楚資料多久更新一次。
+
+:::tip[在 Databricks 上探索一張新表的固定流程]
+1. `DESCRIBE TABLE EXTENDED 表名`：看欄位、型別、表的說明和擁有者。
+2. `SELECT * FROM 表名 LIMIT 20`：看資料長什麼樣子。
+3. 驗證顆粒度：`COUNT(*)` 和 key 的 `COUNT(DISTINCT ...)` 比一比。
+4. 對重要的欄位 `SELECT DISTINCT`：看列舉值。
+5. 看日期範圍：`MIN(日期)`、`MAX(日期)`，確認資料更新到哪一天。
+:::
+
+## 練習題
+
+export const ex1 = `SELECT s.region, SUM(d.revenue) AS revenue
+FROM gold.dws_store_sales_daily AS d
+JOIN stores AS s ON s.store_id = d.store_id
+WHERE d.sale_date >= '2025-01-01'
+  AND d.sale_date <  '2026-01-01'
+GROUP BY s.region;`;
+
+<SqlPlayground id="sql-ch6-ex1" solution={ex1}>
+**第 1 題**　用**天級表**（`gold.dws_store_sales_daily`）算出 2025 年每個區域（`region`，在 `stores` 表）的營收。
+</SqlPlayground>
+
+export const ex2 = `SELECT member_level, COUNT(*) AS members
+FROM gold.member_snapshot_monthly
+WHERE snapshot_date = '2024-12-31'
+GROUP BY member_level;`;
+
+<SqlPlayground id="sql-ch6-ex2" solution={ex2}>
+**第 2 題**　**2024 年底**各會員等級各有幾位會員？
+</SqlPlayground>
+
+export const ex3 = `SELECT
+    store_id,
+    ROUND(SUM(revenue) * 1.0 / SUM(order_count), 1) AS avg_order_value
+FROM gold.dws_store_sales_daily
+WHERE sale_date >= '2025-01-01'
+  AND sale_date <  '2026-01-01'
+GROUP BY store_id;`;
+
+<SqlPlayground id="sql-ch6-ex3" solution={ex3}>
+**第 3 題**　只用天級表，算出 2025 年每間門市的客單價（營收 ÷ 訂單數，**四捨五入到小數第 1 位**）。注意：不能把每天的客單價取平均。
+</SqlPlayground>
+
+export const ex4 = `SELECT COUNT(DISTINCT customer_id) AS members
+FROM orders
+WHERE status = 'completed'
+  AND store_id = 1
+  AND order_time >= '2025-01-01'
+  AND order_time <  '2026-01-01';`;
+
+<SqlPlayground id="sql-ch6-ex4" solution={ex4}>
+**第 4 題**　2025 年有幾位**不重複的會員**在信義店（`store_id = 1`）有已完成的訂單？想一想：可以用天級表的 `member_count` 嗎？
+</SqlPlayground>
+
+<Checklist
+	id="sql-ch6"
+	items={[
+		'說得出 bronze、silver、gold 三層各放什麼、誰在用',
+		'說得出明細表、天級表、快照表、維度表的差別，以及哪些欄位不能加總',
+		'拿到一張新表，會先用 <code>COUNT(*)</code> 和 <code>COUNT(DISTINCT key)</code> 驗證顆粒度',
+		'4 題練習題都答對',
+	]}
+/>
+
+<Quiz
+	id="sql-ch6"
+	questions={[
+		{
+			q: '會員點數餘額的月底快照表，以下哪個用法是對的？',
+			options: ['把 12 個月的餘額加總，得到全年點數', '取 12 月底那一天的餘額加總，得到年底流通點數', '用 COUNT(DISTINCT) 算點數', '快照表只能 JOIN 不能查'],
+			answer: 1,
+			explain: '餘額是存量，只能取某一個時間點，或對多個時間點取平均。跨時間加總沒有意義。',
+		},
+		{
+			q: '天級表有「當天不重複來客數」，要算整個月的不重複來客數，該怎麼做？',
+			options: ['把每天的數字加總', '把每天的數字取平均', '取最大的那一天', '回到明細表重新 COUNT(DISTINCT)'],
+			answer: 3,
+			explain: '同一個人來好幾天，每天都會被數一次。不重複計數不能從細的彙總再加總，只能回到明細重算。',
+		},
+		{
+			q: '「6 月底有幾位金卡會員？」應該查什麼？',
+			options: ['customers 表現在的資料', '6 月底的會員快照', '6 月的訂單數', '隨便哪張有 member_level 的表'],
+			answer: 1,
+			explain: '維度表通常只存現在的狀態，會員等級會變。歷史時間點的狀態要查那個時間點的快照。',
+		},
+		{
+			q: '遇到一個取數需求，最好的找表順序是？',
+			options: ['先查 bronze，資料最完整', '先找 gold 有沒有剛好符合的彙總表，不夠才往 silver 找', '永遠只用 silver', '隨便，結果都一樣'],
+			answer: 1,
+			explain: 'gold 層的表快、口徑和其他報表一致。需要明細層級的條件時才往 silver 找。bronze 主要給資料工程師用。',
+		},
+	]}
+/>

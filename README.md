@@ -10,9 +10,10 @@
 |---|---|---|
 | Git & GitHub | Git & GitHub 從零開始 | 入門 |
 | Git & GitHub | GitHub Git Guides 重點整理 | 複習 |
+| SQL | SQL 從零到實戰（12 章＋練習資料集＋Databricks 延伸） | 入門到實務 |
 | AI 與 Agent | AI Agent 學習路線（10 站） | 進階 |
 
-每篇都有圖解、可一鍵複製的指令、進度清單和小測驗。進度只存在讀者自己的瀏覽器裡，不會上傳。
+每篇都有圖解、可一鍵複製的指令、進度清單和小測驗；SQL 教學還能直接在網頁上執行 SQL。進度只存在讀者自己的瀏覽器裡，不會上傳。
 
 ## 資料夾結構
 
@@ -23,11 +24,13 @@ learning-notes/
 │   ├── content/docs/         ⭐ 所有文章都在這裡，一個 .mdx 檔就是一頁
 │   │   ├── index.mdx         首頁
 │   │   ├── git/
+│   │   ├── sql/
 │   │   └── ai-agent/
-│   ├── components/           可重用元件：Quiz、Checklist、Diagram
+│   ├── components/           可重用元件：Quiz、Checklist、Diagram、SqlPlayground
 │   ├── diagrams/             SVG 圖解
 │   └── styles/custom.css     顏色和字體
-├── public/                   原封不動複製到網站的檔案（favicon）
+├── public/                   原封不動複製到網站的檔案（favicon、SQL 練習資料 data/cafe/）
+├── scripts/sql-dataset/      產生 SQL 練習資料的程式
 └── .github/workflows/        push 之後自動部署的設定
 ```
 
@@ -71,6 +74,35 @@ import Diagram from '../../../components/Diagram.astro';
 
 <Diagram name="檔名不含-svg" caption="圖說" />
 ```
+
+### SQL 教學專用元件
+
+```mdx
+import SqlPlayground from '../../../components/SqlPlayground.astro';
+import SqlSchema from '../../../components/SqlSchema.astro';
+
+{/* 可以執行的範例：多行 SQL 先寫成 export const（見下方說明） */}
+export const q1 = `SELECT store_name, city
+FROM stores
+WHERE region = '北部';`;
+
+<SqlPlayground sql={q1} />
+
+{/* 練習題：有 solution 就會出現「檢查答案」；題目有要求排序時加 ordered */}
+export const ex1 = `SELECT ... ORDER BY ...;`;
+
+<SqlPlayground id="sql-ch3-ex1" ordered solution={ex1}>
+題目文字，可以用 **Markdown**
+</SqlPlayground>
+
+{/* 列出練習資料集的所有表和欄位 */}
+<SqlSchema />
+```
+
+- SQL 引擎是 [DuckDB-WASM](https://duckdb.org/docs/api/wasm/overview)，第一次按「執行」才從 jsDelivr 下載，在讀者的瀏覽器裡執行。
+- 練習資料在 `public/data/cafe/`（CSV，另有給 Databricks 用的 `databricks-setup.sql`），用 `python scripts/sql-dataset/build.py` 產生（需要 `pip install duckdb`）。資料是固定亂數種子產生的，改了程式要重新檢查文章裡寫死的數字。
+- **多行 SQL 一定要寫成 `export const`**，不要直接寫在 `sql={`...`}` 裡。Astro 7 的 Markdown 引擎會吃掉多行 JSX 屬性每行開頭的 2 個空白，縮排會亂掉；`export const` 是一般的 JavaScript，會原封不動保留。SQL 裡不要用反引號。
+- 網頁上的資料庫預設先找 `silver` 這層，所以 `FROM orders` 等於 `FROM silver.orders`。
 
 提示框用 Starlight 內建的語法：
 

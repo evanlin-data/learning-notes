@@ -1,0 +1,316 @@
+---
+title: 10 效能與好的寫法
+description: 資料量大的時候，SQL 怎麼寫才不會慢、不會貴：只拿需要的欄位、篩選條件不要包函數、先篩選再 JOIN。以及一份讓同事看得懂的 SQL 寫作規範和交付前檢查清單。
+---
+
+import Quiz from '../../../components/Quiz.astro';
+import Checklist from '../../../components/Checklist.astro';
+import SqlPlayground from '../../../components/SqlPlayground.astro';
+
+**實務**，約 1.5 小時。
+
+:::note[本章目標]
+本站的資料只有幾萬列，怎麼寫都是一眨眼。但公司的表動輒上億、上百億列，一句寫得不好的 SQL 可能要跑半小時，在雲端平台上還會直接變成帳單。這章介紹最有用的幾個效能觀念，以及怎麼寫出別人看得懂、自己三個月後也看得懂的 SQL。
+:::
+
+## 先懂一件事：資料是怎麼存的
+
+傳統資料庫（PostgreSQL、MySQL）是**列式儲存**：一列的所有欄位存在一起，適合「找出某一筆訂單、修改它」這種操作。
+
+分析用的資料倉儲（Databricks、BigQuery、Snowflake、本站的 DuckDB）大多是**欄式儲存**（columnar）：同一欄的資料存在一起。查 `SUM(total_amount)` 時，只要讀 `total_amount` 這一欄，其他欄完全不用碰。
+
+這帶出效能的第一原則：**資料庫讀得越少，就越快、越便宜。** 下面每個技巧，本質上都是在幫資料庫少讀一點。
+
+## 用 EXPLAIN 看資料庫打算怎麼做
+
+在查詢前面加上 `EXPLAIN`，資料庫會告訴你它的**執行計畫**：
+
+export const q1 = `EXPLAIN
+SELECT store_id, COUNT(*) AS orders
+FROM orders
+WHERE order_time >= '2025-12-01'
+GROUP BY store_id;`;
+
+<SqlPlayground sql={q1} />
+
+計畫要**從下往上**看：最下面是讀表（名稱是 `SEQ_SCAN` 或 `Seq Scan` 之類，依 DuckDB 版本而定），注意裡面寫著它只讀了需要的欄位（Projections），而且篩選條件（Filters）在讀表時就套用了，這叫做**條件下推**（predicate pushdown）。往上是分組計算，最上面是輸出。
+
+換成 `EXPLAIN ANALYZE` 會實際執行一次，並告訴你每一步花了多少時間、處理了幾列：
+
+export const q2 = `EXPLAIN ANALYZE
+SELECT store_id, COUNT(*) AS orders
+FROM orders
+WHERE order_time >= '2025-12-01'
+GROUP BY store_id;`;
+
+<SqlPlayground sql={q2} />
+
+看不懂全部沒關係，先學會看兩件事：**每一步處理了幾列**（越早變少越好），以及**哪一步花最多時間**。
+
+## 技巧 1：只拿需要的欄位
+
+欄式儲存的資料庫，讀幾個欄位就付幾個欄位的成本。`SELECT *` 會讀進所有欄位，表有兩百個欄位時差別非常大。雲端平台的帳單也會反映出來：BigQuery 隨選計費是依掃描的資料量收費；Databricks、Snowflake 依運算資源的使用時間收費，讀得越多跑得越久，一樣比較貴。
+
+探索資料時用 `SELECT * ... LIMIT 20` 看一眼沒關係；正式的查詢只選需要的欄位。
+
+## 技巧 2：篩選條件不要包在函數裡
+
+這兩句的結果一樣：
+
+export const q3 = `-- 寫法 A：把欄位包在函數裡
+SELECT COUNT(*) AS orders
+FROM orders
+WHERE CAST(order_time AS DATE) = '2025-12-25';`;
+
+<SqlPlayground sql={q3} />
+
+export const q4 = `-- 寫法 B：直接用欄位比較範圍
+SELECT COUNT(*) AS orders
+FROM orders
+WHERE order_time >= '2025-12-25'
+  AND order_time <  '2025-12-26';`;
+
+<SqlPlayground sql={q4} />
+
+但在大表上，**B 通常快很多**。原因是資料庫會替資料做「目錄」：
+
+- 傳統資料庫有**索引**（index），像書的索引，能直接跳到 12/25 那幾頁。
+- Databricks 的 Delta Lake 會記錄每個檔案裡 `order_time` 的最小值和最大值，查詢時可以跳過不可能符合的檔案（data skipping）；表如果依日期**分區**（partition），還能直接只讀那一天的資料夾。
+
+這些「目錄」記的都是欄位**原本的值**。寫成 `CAST(order_time AS DATE) = ...`、`year(order_time) = 2025`、`date_format(order_time, 'yyyy-MM') = '2025-12'` 時，資料庫要先把每一列都算一次函數才能比較，目錄就用不上了，只好整張表從頭讀到尾。
+
+**原則：比較時，讓欄位保持原樣，把運算放在另一邊。** 這也是第 2 章推薦半開區間的另一個原因。
+
+| ❌ 慢 | ✅ 快 |
+|---|---|
+| `WHERE year(order_time) = 2025` | `WHERE order_time >= '2025-01-01' AND order_time < '2026-01-01'` |
+| `WHERE CAST(order_time AS DATE) = '2025-12-25'` | `WHERE order_time >= '2025-12-25' AND order_time < '2025-12-26'` |
+| `WHERE total_amount * 1.05 > 500` | `WHERE total_amount > 500 / 1.05` |
+| `WHERE UPPER(channel) = 'DELIVERY'` | 先確認資料的寫法，直接寫 `WHERE channel = 'delivery'` |
+
+:::tip[Databricks：一定要用分區欄位篩選]
+大表通常會依日期分區，分區欄位常叫 `dt`、`date`、`partition_date` 之類的名字。查詢時**一定要在 WHERE 裡篩選分區欄位**，而且不要包函數。我實習時查的每日明細表，有沒有加日期條件，執行時間可以差好幾十倍。拿到一張大表，先用 `DESCRIBE TABLE EXTENDED` 看它用什麼欄位分區。
+:::
+
+## 技巧 3：先篩選、先彙總，再 JOIN
+
+JOIN 是最花資源的操作之一，參與 JOIN 的資料越少越好。
+
+export const q5 = `-- 先把 12 月的訂單篩出來、彙總到門市，再接門市名稱
+WITH dec_orders AS (
+    SELECT store_id, COUNT(*) AS orders, SUM(total_amount) AS revenue
+    FROM orders
+    WHERE status = 'completed'
+      AND order_time >= '2025-12-01'
+      AND order_time <  '2026-01-01'
+    GROUP BY store_id                  -- 兩萬多列 → 6 列
+)
+SELECT s.store_name, d.orders, d.revenue
+FROM dec_orders AS d
+JOIN stores AS s ON s.store_id = d.store_id;`;
+
+<SqlPlayground sql={q5} />
+
+現代資料庫的優化器很聰明，簡單的情況會自己把條件往前推。但查詢一複雜，優化器就不一定看得懂了。**自己先把資料縮小再 JOIN**，效能和正確性都比較有保障，而且這樣寫也能避免第 4 章的 fan-out。
+
+## 技巧 4：小心 DISTINCT
+
+`DISTINCT` 和 `UNION`（不是 `UNION ALL`）都需要比對所有資料才能去重，很花資源。更重要的是：**多寫一個 DISTINCT，常常是在掩蓋 JOIN 造成的重複。**
+
+看到別人（或自己）的 SQL 在 JOIN 之後加了 `SELECT DISTINCT`，要問：為什麼會有重複？是顆粒度沒對齊嗎？把重複的根源找出來，比用 `DISTINCT` 蓋掉更安全。用 DISTINCT 掩蓋 fan-out，加總類的數字仍然可能是錯的。
+
+## 技巧 5：不需要精確時，用近似值
+
+`COUNT(DISTINCT)` 在大資料上很慢，因為要記住每一個看過的值。如果只是想知道「大概有多少人」，可以用近似演算法：
+
+export const q6 = `SELECT
+    COUNT(DISTINCT customer_id)        AS exact,
+    approx_count_distinct(customer_id) AS approx
+FROM orders;`;
+
+<SqlPlayground sql={q6} />
+
+在幾十億列的表上，近似值可以快很多，誤差通常在幾 % 以內。Databricks 和 DuckDB 都叫 `approx_count_distinct`。對外報表的數字要用精確值；探索資料、看趨勢時，近似值就夠了。
+
+## 技巧 6：探索大表的禮貌
+
+- 先 `LIMIT`：`SELECT * FROM big_table LIMIT 100`。
+- 先篩選一天或一小段時間，確認 SQL 邏輯正確，再跑完整的範圍。
+- 小心 `ORDER BY` 加 `LIMIT`：要排序就得先讀完全部的資料，`LIMIT` 救不了。
+- 寫好的複雜查詢會被重複使用時，把中間結果存成表（第 9 章），不要每次都從明細重算。
+
+## 好讀的 SQL：寫作規範
+
+效能之外，SQL 也是寫給**人**看的。需求常常會改、同事要接手、你自己三個月後也會忘記當初為什麼這樣寫。這是我整理的規範：
+
+**格式**
+
+- 關鍵字大寫，表名和欄位名小寫加底線。
+- 每個子句換行；欄位多時一個欄位一行。
+- 縮排一致（4 個空格最常見），同一層的東西對齊。
+
+**結構**
+
+- 複雜的查詢用 CTE 拆成步驟，每個 CTE 的名字說明它的結果是什麼（`first_orders`、`store_monthly`）。
+- 一個 CTE 只做一件事：篩選、彙總、JOIN 分開，比較好除錯。
+- JOIN 明確寫出類型（`LEFT JOIN`、`INNER JOIN`），條件寫在 `ON`。
+- 每個欄位都加表的別名（`o.store_id`），不要讓讀的人猜。
+
+**內容**
+
+- SQL 開頭用註解寫：需求是什麼、口徑（第 7 章）、資料來源、作者和日期。
+- 寫死的數字和清單要加註解說明原因：`WHERE store_id <> 6  -- 苓雅店 2025/7 才開幕，同店比較排除`。
+- 不用 `SELECT *`、不用 `GROUP BY 1, 2`（欄位順序一改就錯）。
+- 時間範圍用半開區間。
+
+一個符合規範的範例：
+
+```sql
+-- =============================================================
+-- 需求：2025 年 12 月各門市會員消費（行銷部，需求單 #A-102）
+-- 口徑：只算已完成訂單、只算會員訂單；
+--       每位會員平均消費 = 會員訂單總金額 ÷ 不重複會員數
+-- 來源：silver.orders、silver.stores
+-- 作者：Evan　2025-12-31
+-- =============================================================
+WITH member_orders AS (
+    SELECT
+        o.store_id,
+        o.customer_id,
+        o.total_amount
+    FROM silver.orders AS o
+    WHERE o.status = 'completed'
+      AND o.customer_id IS NOT NULL
+      AND o.order_time >= '2025-12-01'
+      AND o.order_time <  '2026-01-01'
+),
+
+store_summary AS (
+    SELECT
+        store_id,
+        COUNT(*)                    AS order_count,
+        COUNT(DISTINCT customer_id) AS member_count,
+        SUM(total_amount)           AS revenue
+    FROM member_orders
+    GROUP BY store_id
+)
+
+SELECT
+    s.store_name,
+    ss.order_count,
+    ss.member_count,
+    ROUND(ss.revenue * 1.0 / ss.member_count, 1) AS spend_per_member
+FROM store_summary AS ss
+JOIN silver.stores AS s
+  ON s.store_id = ss.store_id
+ORDER BY spend_per_member DESC;
+```
+
+## 交付前檢查清單
+
+把第 7 章的核對和這章的規範合在一起，每次交付前跑一遍：
+
+1. ☐ 口徑寫在 SQL 開頭，和需求方確認過
+2. ☐ 顆粒度正確：`COUNT(*)` = key 的不重複數
+3. ☐ 總數和另一個來源核對過，抽查過一筆
+4. ☐ 時間範圍是半開區間，邊界日期正確
+5. ☐ `<>`、`NOT IN`、`LEFT JOIN` 的地方想過 NULL
+6. ☐ 沒有用 `DISTINCT` 掩蓋重複
+7. ☐ 大表有篩選分區欄位，篩選條件沒有包函數
+8. ☐ 沒有 `SELECT *`，CTE 和別名都有意義的名字
+9. ☐ 寫死的數字和清單都有註解
+
+## 練習題
+
+export const ex1 = `SELECT store_id, COUNT(*) AS orders
+FROM orders
+WHERE order_time >= '2025-03-01'
+  AND order_time <  '2025-04-01'
+GROUP BY store_id;`;
+
+export const start1 = `-- 改寫這句：讓篩選條件不包函數，結果要一模一樣
+SELECT store_id, COUNT(*) AS orders
+FROM orders
+WHERE year(order_time) = 2025
+  AND month(order_time) = 3
+GROUP BY store_id;`;
+
+<SqlPlayground id="sql-ch10-ex1" sql={start1} solution={ex1} forbid="\b(year|month|date_part|extract|cast)\s*\(" forbidHint="結果對了，但篩選條件裡還有 year()、month() 這類把欄位包起來的函數。改成直接比較 order_time 的範圍。">
+**第 1 題**　把編輯器裡的 SQL 改寫成「篩選欄位不包函數」的寫法，結果要和原本一模一樣。
+</SqlPlayground>
+
+export const ex2 = `SELECT o.store_id, SUM(o.total_amount) AS revenue
+FROM orders AS o
+WHERE o.status = 'completed'
+  AND EXISTS (
+      SELECT 1
+      FROM order_items AS oi
+      JOIN products AS p ON p.product_id = oi.product_id
+      WHERE oi.order_id = o.order_id
+        AND p.category = 'dessert'
+  )
+  AND o.order_time >= '2025-12-01'
+  AND o.order_time <  '2026-01-01'
+GROUP BY o.store_id;`;
+
+export const start2 = `-- 這句的營收是錯的！找出原因並修正
+SELECT o.store_id, SUM(o.total_amount) AS revenue
+FROM orders AS o
+JOIN order_items AS oi ON oi.order_id = o.order_id
+JOIN products AS p ON p.product_id = oi.product_id
+WHERE o.status = 'completed'
+  AND p.category = 'dessert'
+  AND o.order_time >= '2025-12-01'
+  AND o.order_time <  '2026-01-01'
+GROUP BY o.store_id;`;
+
+<SqlPlayground id="sql-ch10-ex2" sql={start2} solution={ex2}>
+**第 2 題**　需求是「2025 年 12 月，各門市**有買甜點的訂單**的營收（整張訂單的 `total_amount`）」。編輯器裡的 SQL 算出來的數字偏高，找出原因並修正。
+
+提示：一張訂單如果買了兩個甜點會怎樣？想想第 4 章的 `EXISTS`。
+</SqlPlayground>
+
+<Checklist
+	id="sql-ch10"
+	items={[
+		'用 <code>EXPLAIN</code> 看過執行計畫，找到「讀表」那一步讀了哪些欄位',
+		'說得出為什麼 <code>WHERE year(order_time) = 2025</code> 在大表上比較慢',
+		'照寫作規範改寫一句自己以前寫的 SQL',
+		'2 題練習題都答對',
+	]}
+/>
+
+<Quiz
+	id="sql-ch10"
+	questions={[
+		{
+			q: '在 Databricks 這類欄式儲存的平台上，SELECT * 為什麼不好？',
+			options: ['語法錯誤', '會讀進所有欄位，資料量和費用都變大', '會改到資料', '結果會不一樣'],
+			answer: 1,
+			explain: '欄式儲存只讀查詢用到的欄位。SELECT * 等於要求讀全部欄位，大表上又慢又貴。',
+		},
+		{
+			q: "哪一個寫法最能讓資料庫利用日期分區或索引？",
+			options: [
+				"WHERE CAST(dt AS STRING) LIKE '2025-12%'",
+				"WHERE month(dt) = 12 AND year(dt) = 2025",
+				"WHERE dt >= '2025-12-01' AND dt < '2026-01-01'",
+				"WHERE date_format(dt, 'yyyy-MM') = '2025-12'",
+			],
+			answer: 2,
+			explain: '只有直接比較欄位原本的值，資料庫才能用索引、分區或檔案的統計資訊跳過不需要的資料。',
+		},
+		{
+			q: '同事的 SQL 在 JOIN 之後加了 SELECT DISTINCT，你應該怎麼想？',
+			options: ['很好，避免重複', '先問為什麼會有重複，可能是顆粒度沒對齊', 'DISTINCT 會讓結果變錯，一律拿掉', '和效能無關'],
+			answer: 1,
+			explain: 'DISTINCT 常常在掩蓋 fan-out。重複的列被蓋掉了，但其他欄位的加總可能還是錯的。找出重複的根源比較安全。',
+		},
+		{
+			q: 'EXPLAIN 的執行計畫應該怎麼讀？',
+			options: ['從上往下', '從下往上，最下面通常是讀表', '只看第一行', '只看最後一行'],
+			answer: 1,
+			explain: '資料從最下面的讀表開始，一步一步往上處理，最上面是最後的輸出。',
+		},
+	]}
+/>

@@ -1,0 +1,391 @@
+---
+title: 5 進階技巧：CTE 與視窗函數
+description: 用 CTE 把複雜的查詢拆成好讀的步驟；用視窗函數做排名、每組前幾名、去重取最新一筆、月增率、累計和移動平均。
+---
+
+import Quiz from '../../../components/Quiz.astro';
+import Checklist from '../../../components/Checklist.astro';
+import Diagram from '../../../components/Diagram.astro';
+import SqlPlayground from '../../../components/SqlPlayground.astro';
+
+**進階**，約 3 小時。
+
+:::note[本章目標]
+會寫 CTE 和視窗函數，是「會用 SQL」和「能用 SQL 解決實際問題」的分水嶺。資料分析師面試幾乎一定會考，實務上的報表也離不開它們。
+:::
+
+## CTE：把查詢拆成步驟
+
+上一章的子查詢一層包一層，很快就讀不懂了。**CTE**（Common Table Expression）用 `WITH` 先替每個步驟取名字，再在後面使用，像寫食譜一樣由上往下讀：
+
+export const q1 = `WITH monthly AS (           -- 步驟 1：每間店每個月的營收
+    SELECT
+        store_id,
+        date_trunc('month', order_time) AS month,
+        SUM(total_amount)               AS revenue
+    FROM orders
+    WHERE status = 'completed'
+      AND order_time >= '2025-01-01'
+      AND order_time <  '2026-01-01'
+    GROUP BY store_id, date_trunc('month', order_time)
+),
+store_avg AS (               -- 步驟 2：每間店的平均月營收
+    SELECT store_id, AVG(revenue) AS avg_monthly_revenue
+    FROM monthly
+    GROUP BY store_id
+)
+SELECT                       -- 步驟 3：接上門市名稱
+    s.store_name,
+    ROUND(a.avg_monthly_revenue) AS avg_monthly_revenue
+FROM store_avg AS a
+JOIN stores AS s ON s.store_id = a.store_id
+ORDER BY avg_monthly_revenue DESC;`;
+
+<SqlPlayground sql={q1} />
+
+CTE 的好處：
+
+- **好讀**：每一步都有名字，讀的人知道這一段在做什麼。
+- **好除錯**：把最後的 `SELECT` 換成 `SELECT * FROM monthly`，就能檢查中間步驟的結果對不對。我實習時寫的取數 SQL 幾乎都是一串 CTE，數字有問題時就是這樣一步一步往回查。
+- **可以重複使用**：同一個 CTE 可以在後面被用好幾次。
+
+多個 CTE 用逗號隔開，`WITH` 只寫一次。後面的 CTE 可以使用前面的。
+
+:::tip[CTE 的命名]
+用名詞描述「這一步的結果是什麼」，例如 `monthly_revenue`、`first_orders`、`active_members`。不要用 `t1`、`temp`、`step2`。
+:::
+
+## 視窗函數：不壓縮列，也能做計算
+
+`GROUP BY` 會把很多列壓成一列。但有時候你想**保留每一列，同時看到這一列在整組裡的位置**：這張訂單是這位會員的第幾張？這個月比上個月成長多少？這就是**視窗函數**（window function）。
+
+export const q2 = `SELECT
+    order_id,
+    store_id,
+    total_amount,
+    SUM(total_amount) OVER (PARTITION BY store_id) AS store_total,     -- 這間店的總額
+    ROUND(100.0 * total_amount / SUM(total_amount) OVER (PARTITION BY store_id), 3)
+                                                   AS pct_of_store     -- 占這間店的幾 %
+FROM orders
+WHERE order_time >= '2025-12-31'
+ORDER BY store_id, total_amount DESC;`;
+
+<SqlPlayground sql={q2} />
+
+`SUM(...) OVER (PARTITION BY store_id)`：在「同一間店」的範圍內加總，但**每一列都保留**，總額直接貼在每一列旁邊。
+
+<Diagram name="sql-window" caption="GROUP BY 把一組壓成一列；視窗函數保留每一列，把計算結果貼在旁邊" />
+
+`OVER (...)` 裡面可以放三樣東西：
+
+| 部分 | 意思 | 例子 |
+|---|---|---|
+| `PARTITION BY` | 依什麼分組（像 GROUP BY，但不壓縮） | `PARTITION BY customer_id` |
+| `ORDER BY` | 組內依什麼排序 | `ORDER BY order_time` |
+| 範圍（frame） | 算到哪些列為止 | `ROWS BETWEEN 6 PRECEDING AND CURRENT ROW` |
+
+視窗函數在執行順序裡是在 `SELECT` 這一步才算的，所以**不能寫在 `WHERE` 裡**，要篩選它的結果，得先包成 CTE 或用 `QUALIFY`（後面會講）。
+
+## 排名：ROW_NUMBER、RANK、DENSE_RANK
+
+export const q3 = `SELECT
+    product_name,
+    price,
+    ROW_NUMBER() OVER (ORDER BY price DESC) AS row_number,
+    RANK()       OVER (ORDER BY price DESC) AS rank,
+    DENSE_RANK() OVER (ORDER BY price DESC) AS dense_rank
+FROM products
+ORDER BY price DESC;`;
+
+<SqlPlayground sql={q3} />
+
+看價格一樣的商品（例如兩個 150 元、兩個 140 元）：
+
+- `ROW_NUMBER`：一定是 1、2、3、4……不會重複，同分的誰先誰後不確定。
+- `RANK`：同分同名次，下一名會跳號（1、2、2、4）。
+- `DENSE_RANK`：同分同名次，下一名不跳號（1、2、2、3）。
+
+## 每組前幾名
+
+「每間店 2025 年最暢銷的 3 個商品」是經典題型：先在每間店內排名，再只留前 3 名。
+
+export const q4 = `WITH store_product AS (
+    SELECT
+        o.store_id,
+        p.product_name,
+        SUM(oi.quantity) AS qty
+    FROM order_items AS oi
+    JOIN orders   AS o ON o.order_id   = oi.order_id
+    JOIN products AS p ON p.product_id = oi.product_id
+    WHERE o.status = 'completed'
+      AND o.order_time >= '2025-01-01'
+      AND o.order_time <  '2026-01-01'
+    GROUP BY o.store_id, p.product_name
+),
+ranked AS (
+    SELECT
+        *,
+        ROW_NUMBER() OVER (PARTITION BY store_id ORDER BY qty DESC) AS rn
+    FROM store_product
+)
+SELECT store_id, rn, product_name, qty
+FROM ranked
+WHERE rn <= 3
+ORDER BY store_id, rn;`;
+
+<SqlPlayground sql={q4} />
+
+`PARTITION BY store_id` 讓每間店各自從 1 開始排。
+
+## 去重：每個 key 只留最新一筆
+
+實務上非常常見的需求：資料裡同一個人有好幾筆紀錄，只要**最新的那一筆**。例如「每位會員最近一次的訂單」：
+
+export const q5 = `WITH ranked AS (
+    SELECT
+        customer_id,
+        order_id,
+        order_time,
+        store_id,
+        ROW_NUMBER() OVER (
+            PARTITION BY customer_id         -- 每位會員一組
+            ORDER BY order_time DESC         -- 最新的排第一
+        ) AS rn
+    FROM orders
+    WHERE customer_id IS NOT NULL
+)
+SELECT customer_id, order_id, order_time, store_id
+FROM ranked
+WHERE rn = 1
+ORDER BY customer_id
+LIMIT 20;`;
+
+<SqlPlayground sql={q5} />
+
+這個「`ROW_NUMBER()` + `PARTITION BY` key + `ORDER BY` 時間 `DESC`，取 `rn = 1`」的句型，我實習時用了幾十次：取每個帳戶最新的屬性、每個客戶最新的歸屬、去掉系統重送的重複資料。寫之前一定要先想清楚兩件事：
+
+1. **依什麼 key 去重？**（`PARTITION BY` 什麼）
+2. **重複時留哪一筆？**（`ORDER BY` 什麼，最新、最早、金額最大？）如果 `ORDER BY` 的欄位會同分，再加一個欄位讓順序固定，例如 `ORDER BY order_time DESC, order_id DESC`。
+
+### 更短的寫法：QUALIFY
+
+DuckDB、Databricks、Snowflake、BigQuery 支援 `QUALIFY`，專門用來篩選視窗函數的結果，不用再包一層 CTE：
+
+export const q6 = `SELECT customer_id, order_id, order_time, store_id
+FROM orders
+WHERE customer_id IS NOT NULL
+QUALIFY ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY order_time DESC) = 1
+ORDER BY customer_id
+LIMIT 20;`;
+
+<SqlPlayground sql={q6} />
+
+PostgreSQL、MySQL、SQL Server 沒有 `QUALIFY`，要用前面 CTE 加 `WHERE rn = 1` 的寫法。兩種都要會。
+
+## LAG 和 LEAD：和上一列比
+
+`LAG(欄位)` 拿**上一列**的值，`LEAD(欄位)` 拿**下一列**的值。最常用來算「比上個月成長多少」：
+
+export const q7 = `WITH monthly AS (
+    SELECT
+        date_trunc('month', order_time) AS month,
+        SUM(total_amount)               AS revenue
+    FROM orders
+    WHERE status = 'completed'
+    GROUP BY date_trunc('month', order_time)
+)
+SELECT
+    month,
+    revenue,
+    LAG(revenue) OVER (ORDER BY month)                     AS prev_month,
+    ROUND(100.0 * (revenue - LAG(revenue) OVER (ORDER BY month))
+          / LAG(revenue) OVER (ORDER BY month), 1)         AS mom_pct,
+    LAG(revenue, 12) OVER (ORDER BY month)                 AS same_month_last_year,
+    ROUND(100.0 * (revenue - LAG(revenue, 12) OVER (ORDER BY month))
+          / LAG(revenue, 12) OVER (ORDER BY month), 1)     AS yoy_pct
+FROM monthly
+ORDER BY month;`;
+
+<SqlPlayground sql={q7} />
+
+- `mom_pct` 是月增率（Month over Month），`yoy_pct` 是年增率（Year over Year）。
+- `LAG(revenue, 12)` 是往前第 12 列，也就是去年同月。2024 年的列往前不足 12 個月，所以是 NULL。
+- 第一個月沒有上個月，`LAG` 也是 NULL。這是正確的，不要用 0 去補，「沒有資料」和「成長 0%」意思不一樣。
+
+:::caution[LAG 的前提：月份是連續的]
+`LAG(revenue, 12)` 是「往前 12 列」，不是「往前 12 個月」。如果中間有某個月完全沒有資料（例如新店還沒開），列就會錯位。比較保險的做法是先用 `CROSS JOIN` 做出完整的月份骨架（上一章），或直接用日期 JOIN 去年同月。
+:::
+
+## 累計與移動平均
+
+在 `OVER` 裡加上 `ORDER BY`，`SUM` 就變成「從第一列累加到目前這一列」：
+
+export const q8 = `WITH daily AS (
+    SELECT
+        CAST(order_time AS DATE) AS day,
+        SUM(total_amount)        AS revenue
+    FROM orders
+    WHERE status = 'completed'
+      AND order_time >= '2025-12-01'
+      AND order_time <  '2026-01-01'
+    GROUP BY CAST(order_time AS DATE)
+)
+SELECT
+    day,
+    revenue,
+    SUM(revenue) OVER (ORDER BY day)                       AS month_to_date,  -- 月累計
+    ROUND(AVG(revenue) OVER (
+        ORDER BY day
+        ROWS BETWEEN 6 PRECEDING AND CURRENT ROW), 0)      AS ma_7d           -- 7 日移動平均
+FROM daily
+ORDER BY day;`;
+
+<SqlPlayground sql={q8} />
+
+`ROWS BETWEEN 6 PRECEDING AND CURRENT ROW` 的意思是「往前 6 列加上目前這列」，共 7 天。移動平均可以把每天的起伏抹平，看出趨勢。
+
+## FIRST_VALUE 和每組的第一次
+
+「每位會員第一次消費是哪天、在哪間店？」可以用 `ROW_NUMBER` 取 `rn = 1`，也可以用 `MIN` 搭配 `GROUP BY`。但如果要同時拿到「第一次的門市」，`MIN` 就不夠了，因為 `MIN(store_id)` 是最小的門市編號，不是第一次那張訂單的門市：
+
+export const q9 = `SELECT DISTINCT
+    customer_id,
+    FIRST_VALUE(CAST(order_time AS DATE)) OVER w AS first_order_date,
+    FIRST_VALUE(store_id)                 OVER w AS first_store_id
+FROM orders
+WHERE customer_id IS NOT NULL
+WINDOW w AS (PARTITION BY customer_id ORDER BY order_time)
+ORDER BY customer_id
+LIMIT 10;`;
+
+<SqlPlayground sql={q9} />
+
+`WINDOW w AS (...)` 可以替視窗取名字，重複使用。
+
+## 遞迴 CTE（選讀）
+
+`WITH RECURSIVE` 可以一層一層往下走，處理「推薦人的推薦人」這種樹狀資料：
+
+export const q10 = `WITH RECURSIVE chain AS (
+    -- 起點：沒有推薦人的會員是第 0 層
+    SELECT customer_id, referrer_id, 0 AS depth
+    FROM customers
+    WHERE referrer_id IS NULL
+    UNION ALL
+    -- 每一輪：找出被上一層推薦的人，層數 + 1
+    SELECT c.customer_id, c.referrer_id, ch.depth + 1
+    FROM customers AS c
+    JOIN chain AS ch ON c.referrer_id = ch.customer_id
+)
+SELECT depth, COUNT(*) AS members
+FROM chain
+GROUP BY depth
+ORDER BY depth;`;
+
+<SqlPlayground sql={q10} />
+
+實務上用得不多（組織架構、分類樹、推薦鏈），知道有這個工具就好。
+
+## 練習題
+
+export const ex1 = `SELECT
+    category,
+    product_name,
+    price,
+    DENSE_RANK() OVER (PARTITION BY category ORDER BY price DESC) AS price_rank
+FROM products;`;
+
+<SqlPlayground id="sql-ch5-ex1" solution={ex1}>
+**第 1 題**　列出每個商品的類別、名稱、價格，以及它在**同類別內**的價格排名（價格高的是第 1 名，同價格同名次、下一名**不跳號**）。
+</SqlPlayground>
+
+export const ex2 = `SELECT customer_id, order_id, total_amount
+FROM orders
+WHERE customer_id IS NOT NULL
+QUALIFY ROW_NUMBER() OVER (
+    PARTITION BY customer_id
+    ORDER BY total_amount DESC, order_id
+) = 1;`;
+
+<SqlPlayground id="sql-ch5-ex2" solution={ex2}>
+**第 2 題**　每位會員金額最高的那一張訂單是哪張？列出 `customer_id`、`order_id`、`total_amount`。金額一樣時，取 `order_id` 比較小的那張。
+</SqlPlayground>
+
+export const ex3 = `WITH monthly AS (
+    SELECT
+        date_trunc('month', order_time) AS month,
+        COUNT(*)                        AS order_count
+    FROM orders
+    WHERE order_time >= '2025-01-01'
+      AND order_time <  '2026-01-01'
+    GROUP BY date_trunc('month', order_time)
+)
+SELECT
+    month,
+    order_count,
+    order_count - LAG(order_count) OVER (ORDER BY month) AS diff
+FROM monthly
+ORDER BY month;`;
+
+<SqlPlayground id="sql-ch5-ex3" ordered solution={ex3}>
+**第 3 題**　2025 年每個月的訂單數，以及比上個月**多了幾張**（本月 − 上月，1 月是 NULL）。欄位依序是月份（用 `date_trunc('month', order_time)`）、訂單數、差異，依月份排序。
+</SqlPlayground>
+
+export const ex4 = `WITH store_month AS (
+    SELECT
+        store_id,
+        date_trunc('month', order_time) AS month,
+        SUM(total_amount)               AS revenue
+    FROM orders
+    WHERE status = 'completed'
+      AND order_time >= '2025-01-01'
+      AND order_time <  '2026-01-01'
+    GROUP BY store_id, date_trunc('month', order_time)
+)
+SELECT store_id, month, revenue
+FROM store_month
+QUALIFY ROW_NUMBER() OVER (PARTITION BY store_id ORDER BY revenue DESC) = 1;`;
+
+<SqlPlayground id="sql-ch5-ex4" solution={ex4}>
+**第 4 題**　2025 年每間門市營收最高的是哪個月？列出 `store_id`、月份（用 `date_trunc('month', order_time)`）和那個月的營收（只算已完成訂單）。
+</SqlPlayground>
+
+<Checklist
+	id="sql-ch5"
+	items={[
+		'把一句有子查詢的 SQL 改寫成 CTE',
+		'說得出 <code>ROW_NUMBER</code>、<code>RANK</code>、<code>DENSE_RANK</code> 的差別',
+		'不看範例，寫出「每個 key 只留最新一筆」的句型',
+		'4 題練習題都答對',
+	]}
+/>
+
+<Quiz
+	id="sql-ch5"
+	questions={[
+		{
+			q: '分數 100、90、90、80，用 RANK() 由高到低排，80 分是第幾名？',
+			options: ['3', '4', '2', '不一定'],
+			answer: 1,
+			explain: 'RANK 同分同名次但會跳號：1、2、2、4。DENSE_RANK 則是 1、2、2、3。',
+		},
+		{
+			q: '視窗函數和 GROUP BY 最大的差別是？',
+			options: ['視窗函數比較快', '視窗函數不會把列壓縮成一列', 'GROUP BY 不能算 SUM', '視窗函數不能用 PARTITION'],
+			answer: 1,
+			explain: 'GROUP BY 每組只剩一列；視窗函數保留每一列，把組內的計算結果貼在旁邊。',
+		},
+		{
+			q: '想篩選 ROW_NUMBER() = 1 的列，為什麼不能直接寫在 WHERE？',
+			options: ['語法太長', '視窗函數在 SELECT 階段才計算，WHERE 執行時還沒有結果', 'WHERE 不能放數字', '其實可以'],
+			answer: 1,
+			explain: '回想執行順序：WHERE 在 SELECT 之前。所以要先包成 CTE 再用 WHERE rn = 1，或在支援的資料庫用 QUALIFY。',
+		},
+		{
+			q: '每月營收用 LAG(revenue, 12) 算年增率，可能出什麼問題？',
+			options: ['LAG 不能放數字', '如果中間有月份沒有資料，「往前 12 列」就不是去年同月', 'LAG 只能用在日期', '不會有問題'],
+			answer: 1,
+			explain: 'LAG 看的是列，不是時間。月份不連續時要先補齊月份骨架，或直接用日期 JOIN 去年同月。',
+		},
+	]}
+/>

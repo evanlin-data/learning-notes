@@ -1,0 +1,444 @@
+---
+title: 2 基礎查詢：SELECT、WHERE、ORDER BY
+description: 選欄位、算新欄位、篩選資料、處理 NULL、排序和取前幾名。學完就能回答大部分「幫我撈一下……」的需求。
+---
+
+import Quiz from '../../../components/Quiz.astro';
+import Checklist from '../../../components/Checklist.astro';
+import SqlPlayground from '../../../components/SqlPlayground.astro';
+
+**入門**，約 2 小時。
+
+:::note[本章目標]
+學會從一張表裡拿出「需要的欄位」和「需要的列」，並排好順序。也會遇到兩個新手最常踩、連老手都會踩的坑：**NULL** 和**日期範圍**。
+:::
+
+## SELECT：要哪些欄位
+
+上一章用 `SELECT *` 拿出所有欄位。實際工作時，通常只要其中幾欄，把欄位名稱用逗號隔開就好：
+
+export const q1 = `SELECT product_name, category, price
+FROM products;`;
+
+<SqlPlayground sql={q1} />
+
+欄位的順序就是結果的順序。試試看把 `price` 移到最前面。
+
+:::tip[什麼時候可以用 SELECT *？]
+**探索資料時可以，正式的查詢不要用。** 用 `SELECT *` 的查詢，表多了一個欄位結果就跟著變，下游的報表可能因此壞掉；欄位多的大表也會讀進很多用不到的資料，又慢又貴。最重要的是，別人看你的 SQL 時，看不出你到底用了哪些欄位。
+:::
+
+## 計算欄位與別名
+
+`SELECT` 不只能拿現有的欄位，也能直接算出新的欄位。`AS` 可以幫結果欄位取名字（別名）：
+
+export const q2 = `SELECT
+    order_id,
+    total_amount,
+    discount,
+    total_amount + discount AS subtotal,   -- 折扣前的金額
+    total_amount * 0.05     AS points      -- 假設每 20 元給 1 點
+FROM orders
+LIMIT 10;`;
+
+<SqlPlayground sql={q2} />
+
+幾個取別名的習慣：
+
+- 用英文小寫加底線（`snake_case`），例如 `revenue_2025`，不要用空格或中文。中文別名雖然可以（要用雙引號包起來），但很多工具接起來會出問題。
+- 別名要看得出意思。`a`、`x1` 這種名字，一個月後連你自己都看不懂。
+- `AS` 可以省略（`total_amount + discount subtotal`），但寫出來比較清楚。
+
+## DISTINCT：看看有哪些值
+
+`DISTINCT` 會把重複的結果拿掉。想知道 `channel` 欄位到底有哪些值，這樣查：
+
+export const q3 = `SELECT DISTINCT channel FROM orders;`;
+
+<SqlPlayground sql={q3} />
+
+兩萬多張訂單，通路只有三種：`dine_in`（內用）、`takeaway`（外帶）、`delivery`（外送）。
+
+:::tip[實務習慣：寫篩選條件前，先 SELECT DISTINCT]
+需求說「只看外送訂單」，你可能直覺寫 `WHERE channel = '外送'`，結果一筆都沒有，因為資料裡存的是 `delivery`。這種欄位實際存在的有限幾種值叫做**列舉值**。寫條件之前先 `SELECT DISTINCT` 看一眼，可以省下很多「為什麼查不到」的時間。我實習時最常被提醒的就是這件事。
+:::
+
+`DISTINCT` 也可以放多個欄位，代表「這幾欄的組合」不重複：
+
+export const q4 = `SELECT DISTINCT region, city FROM stores;`;
+
+<SqlPlayground sql={q4} />
+
+## WHERE：篩選需要的列
+
+`WHERE` 後面放條件，只有符合條件的列會留下來：
+
+export const q5 = `SELECT product_name, price
+FROM products
+WHERE category = 'coffee';`;
+
+<SqlPlayground sql={q5} />
+
+常用的比較運算子：
+
+| 運算子 | 意思 | 例子 |
+|---|---|---|
+| `=` | 等於 | `category = 'coffee'` |
+| `<>` 或 `!=` | 不等於 | `status <> 'refunded'` |
+| `>`、`>=` | 大於、大於等於 | `price >= 130` |
+| `<`、`<=` | 小於、小於等於 | `total_amount < 100` |
+
+:::caution[文字用單引號，不是雙引號]
+`'coffee'` 是一段文字；`"coffee"` 在大多數資料庫代表「名叫 coffee 的欄位」。寫成 `WHERE category = "coffee"` 會得到找不到欄位的錯誤。在 MySQL 這兩個比較容易混用，但養成用單引號的習慣，換到哪個資料庫都不會出錯。
+:::
+
+## AND、OR、NOT 和括號
+
+多個條件用 `AND`（而且）、`OR`（或者）、`NOT`（不是）組合。
+
+需求：「找出信義店（`store_id = 1`）**或**大安店（`store_id = 2`）的外送訂單」。很多人會直覺寫成這樣：
+
+export const q6 = `-- ❌ 看起來對，其實是錯的
+SELECT COUNT(*) AS order_count
+FROM orders
+WHERE channel = 'delivery' AND store_id = 1 OR store_id = 2;`;
+
+<SqlPlayground sql={q6} />
+
+結果是 5,644 張，但這兩間店的外送訂單根本沒那麼多。原因是 **`AND` 比 `OR` 先算**，所以資料庫實際上是這樣理解的：
+
+```sql
+WHERE (channel = 'delivery' AND store_id = 1) OR store_id = 2
+--     信義店的外送訂單                       或 大安店的「所有」訂單
+```
+
+加上括號才是你要的意思：
+
+export const q7 = `-- ✅ 用括號把 OR 包起來
+SELECT COUNT(*) AS order_count
+FROM orders
+WHERE channel = 'delivery' AND (store_id = 1 OR store_id = 2);`;
+
+<SqlPlayground sql={q7} />
+
+1,577 張才對。這種錯誤不會報錯，只會給你一個錯的數字，所以特別危險。**只要 `AND` 和 `OR` 同時出現，就一定加括號**，就算你很確定優先順序也一樣，因為讀的人不一定確定。
+
+（`COUNT(*)` 是「數有幾列」，下一章會正式介紹。）
+
+## IN：符合清單中任一個
+
+條件是「等於這幾個值其中之一」時，用 `IN` 比一堆 `OR` 清楚：
+
+export const q8 = `SELECT COUNT(*) AS order_count
+FROM orders
+WHERE channel = 'delivery'
+  AND store_id IN (1, 2);   -- 等於 (store_id = 1 OR store_id = 2)`;
+
+<SqlPlayground sql={q8} />
+
+反過來，`NOT IN` 是「不在清單裡」。但 `NOT IN` 遇到 NULL 有一個大坑，等一下的 NULL 段落會講。
+
+## BETWEEN 和日期範圍
+
+`BETWEEN a AND b` 代表「介於 a 和 b 之間，**包含兩端**」：
+
+export const q9 = `SELECT product_name, price
+FROM products
+WHERE price BETWEEN 100 AND 130;   -- 100 和 130 都包含`;
+
+<SqlPlayground sql={q9} />
+
+數字用 `BETWEEN` 沒問題，但**時間欄位不要用 `BETWEEN`**。來看「2025 年 1 月有幾張訂單」：
+
+export const q10 = `-- ❌ 會漏掉 1 月 31 日大部分的訂單
+SELECT COUNT(*) AS order_count
+FROM orders
+WHERE order_time BETWEEN '2025-01-01' AND '2025-01-31';`;
+
+<SqlPlayground sql={q10} />
+
+export const q11 = `-- ✅ 半開區間：大於等於起點，小於「下一個起點」
+SELECT COUNT(*) AS order_count
+FROM orders
+WHERE order_time >= '2025-01-01'
+  AND order_time <  '2025-02-01';`;
+
+<SqlPlayground sql={q11} />
+
+第一種是 770 張，第二種是 796 張，差了 26 張。因為 `order_time` 有時間，`'2025-01-31'` 會被當成 `2025-01-31 00:00:00`，1 月 31 日凌晨 0 點之後的訂單全部被排除了。
+
+**半開區間**（`>= 起點 AND < 下一個起點`）不管欄位是日期還是時間都正確，也不用煩惱每個月有幾天、閏年有沒有 2 月 29 日。我實習時寫的月報幾乎都是這個寫法，建議直接記成固定句型：
+
+```sql
+WHERE date_column >= '2025-01-01'
+  AND date_column <  '2025-02-01'   -- 一整個 1 月
+```
+
+## LIKE：模糊比對文字
+
+`LIKE` 用來找「包含某些字」的文字，搭配兩個萬用字元：
+
+- `%`：任意長度的任意字（包含 0 個字）
+- `_`：剛好一個任意字
+
+export const q12 = `SELECT product_name, price
+FROM products
+WHERE product_name LIKE '%拿鐵%';   -- 名稱裡任何位置有「拿鐵」`;
+
+<SqlPlayground sql={q12} />
+
+試試改成 `'%拿鐵'`（以拿鐵結尾）或 `'拿鐵%'`（以拿鐵開頭），看結果有什麼不同。
+
+:::note[大小寫]
+`LIKE` 會不會區分英文大小寫，每個資料庫不一樣：DuckDB、PostgreSQL、Databricks 會區分；MySQL 和 SQL Server 在預設設定下通常不區分。DuckDB 和 PostgreSQL 另外有不分大小寫的 `ILIKE`。最保險的寫法是先把兩邊轉成小寫再比，例如 `LOWER(channel) LIKE '%delivery%'`，到哪個資料庫結果都一樣。
+:::
+
+## NULL：最容易讓數字算錯的東西
+
+上一章說過 NULL 代表「沒有值」。它最麻煩的地方是：**任何東西和 NULL 比較，結果都不是 true 也不是 false，而是「不知道」（NULL）**，而 `WHERE` 只會留下結果是 true 的列。
+
+### 坑 1：不能用 = NULL
+
+export const q13 = `-- ❌ 永遠是 0 筆，因為「等於不知道」的結果是「不知道」
+SELECT COUNT(*) AS no_email
+FROM customers
+WHERE email = NULL;`;
+
+<SqlPlayground sql={q13} />
+
+export const q14 = `-- ✅ 判斷 NULL 要用 IS NULL / IS NOT NULL
+SELECT COUNT(*) AS no_email
+FROM customers
+WHERE email IS NULL;`;
+
+<SqlPlayground sql={q14} />
+
+### 坑 2：「不等於」會默默漏掉 NULL
+
+島嶼咖啡有 400 位會員：226 位女性（`F`）、152 位男性（`M`）、22 位沒填性別（NULL）。那「不是女性的會員」有幾位？
+
+export const q15 = `SELECT COUNT(*) AS not_female
+FROM customers
+WHERE gender <> 'F';`;
+
+<SqlPlayground sql={q15} />
+
+答案是 152，沒填性別的 22 位不見了。因為 `NULL <> 'F'` 的結果是「不知道」，不是 true。如果你要的是「不是 F 的所有人」，要把 NULL 也寫進去：
+
+export const q16 = `SELECT COUNT(*) AS not_female
+FROM customers
+WHERE gender <> 'F' OR gender IS NULL;`;
+
+<SqlPlayground sql={q16} />
+
+### 坑 3：NOT IN 和 NULL（我實習時真的踩過）
+
+當時要檢查一個只應該有 `Y`、`N` 兩種值的欄位有沒有異常值，我寫了類似這樣的條件：
+
+```sql
+-- ❌ 改寫前：想抓出「不是 Y 也不是 N」的異常資料
+WHERE flag_column NOT IN ('Y', 'N')
+```
+
+看起來很合理，但**欄位是 NULL 的那些列一筆都抓不到**。`NULL NOT IN ('Y', 'N')` 的結果還是「不知道」。偏偏 NULL 往往就是最需要被抓出來的異常。
+
+用島嶼咖啡的資料重現一次：找出「性別不是 F 也不是 M」的會員，也就是性別資料有問題的人。
+
+export const q17 = `-- ❌ 改寫前：0 筆，看起來資料很乾淨
+SELECT customer_id, customer_name, gender
+FROM customers
+WHERE gender NOT IN ('F', 'M');`;
+
+<SqlPlayground sql={q17} />
+
+export const q18 = `-- ✅ 改寫後：把 NULL 明確寫進條件
+SELECT customer_id, customer_name, gender
+FROM customers
+WHERE gender NOT IN ('F', 'M')
+   OR gender IS NULL;`;
+
+<SqlPlayground sql={q18} />
+
+:::caution[記住這條規則]
+只要用到 `<>`、`!=`、`NOT IN`，就停下來問自己：**這個欄位會不會有 NULL？NULL 的列我要不要？** 這個問題花你 5 秒，但能避免交出一份少算了幾百人的報表。
+:::
+
+另一個常用的處理方式是 `COALESCE`，它會回傳第一個不是 NULL 的值，可以把 NULL 換成你指定的值再比較：
+
+export const q19 = `SELECT customer_id, customer_name, COALESCE(gender, '未填') AS gender
+FROM customers
+LIMIT 10;`;
+
+<SqlPlayground sql={q19} />
+
+## ORDER BY：排序
+
+`ORDER BY` 決定結果的順序。`ASC` 是由小到大（預設，可以不寫），`DESC` 是由大到小：
+
+export const q20 = `SELECT product_name, category, price
+FROM products
+ORDER BY price DESC;`;
+
+<SqlPlayground sql={q20} />
+
+可以依多個欄位排序：先依第一個排，第一個一樣的再依第二個排。
+
+export const q21 = `SELECT product_name, category, price
+FROM products
+ORDER BY category, price DESC;   -- 先依類別，同類別內價格高的在前`;
+
+<SqlPlayground sql={q21} />
+
+:::note[NULL 排在哪裡？各家不一樣]
+DuckDB 預設把 NULL 排在最後；PostgreSQL 由小到大排時 NULL 在最後、由大到小時在最前；Databricks（Spark SQL）和 MySQL 則把 NULL 當成最小值。需要確定位置時，直接寫出來：`ORDER BY birth_year DESC NULLS LAST`。
+:::
+
+## LIMIT：只要前幾筆
+
+`LIMIT` 搭配 `ORDER BY`，就是常見的「前幾名」：
+
+export const q22 = `-- 2025 年金額最高的 5 張訂單
+SELECT order_id, store_id, order_time, total_amount
+FROM orders
+WHERE order_time >= '2025-01-01'
+  AND order_time <  '2026-01-01'
+ORDER BY total_amount DESC
+LIMIT 5;`;
+
+<SqlPlayground sql={q22} />
+
+沒有 `ORDER BY` 的 `LIMIT` 只是「隨便給我幾筆」，每次執行的結果不保證一樣，探索資料時可以這樣用，但不能拿來回答「前幾名」的問題。
+
+:::tip[排名有同分時]
+上面的例子如果第 5 名和第 6 名金額一樣，誰會被留下來是不確定的。要讓結果穩定，就在 `ORDER BY` 最後多加一個不會重複的欄位，例如 `ORDER BY total_amount DESC, order_id`。
+:::
+
+## 把全部組合起來
+
+一句查詢用到本章所有東西，對照第 1 章的執行順序看看：
+
+export const q23 = `SELECT                                   -- ⑤ 挑欄位、算新欄位
+    order_id,
+    order_time,
+    channel,
+    total_amount + discount AS subtotal
+FROM orders                              -- ① 從訂單表
+WHERE store_id = 1                       -- ② 篩選：信義店
+  AND status = 'completed'               --         已完成
+  AND channel IN ('takeaway', 'delivery')--         外帶或外送
+  AND order_time >= '2025-12-01'         --         2025 年 12 月
+  AND order_time <  '2026-01-01'
+ORDER BY subtotal DESC, order_id         -- ⑥ 排序
+LIMIT 10;                                -- ⑦ 只要前 10 筆`;
+
+<SqlPlayground sql={q23} />
+
+## 練習題
+
+寫完按「**檢查答案**」，會比對你的結果和參考答案。只比對結果的內容，不比對欄位名稱，所以別名取什麼都可以。
+
+export const ans24 = `SELECT product_name, price
+FROM products
+WHERE category = 'dessert'
+ORDER BY price DESC;`;
+
+<SqlPlayground id="sql-ch2-ex1" ordered solution={ans24}>
+**第 1 題**　列出所有甜點（`category` 是 `dessert`）的商品名稱和價格，價格**由高到低**排列。
+</SqlPlayground>
+
+export const ans25 = `SELECT order_id, order_time, channel, total_amount
+FROM orders
+WHERE store_id = 1
+  AND order_time >= '2025-12-25'
+  AND order_time <  '2025-12-26'
+ORDER BY order_time;`;
+
+<SqlPlayground id="sql-ch2-ex2" ordered solution={ans25}>
+**第 2 題**　列出信義店（`store_id = 1`）在 **2025 年 12 月 25 日**當天的所有訂單，要顯示 `order_id`、`order_time`、`channel`、`total_amount` 四欄，依下單時間**由早到晚**排列。
+</SqlPlayground>
+
+export const ans26 = `SELECT customer_id, customer_name
+FROM customers
+WHERE email IS NULL;`;
+
+<SqlPlayground id="sql-ch2-ex3" solution={ans26}>
+**第 3 題**　找出沒有留 email 的會員，列出 `customer_id` 和 `customer_name`。
+</SqlPlayground>
+
+export const ans27 = `SELECT product_name, price
+FROM products
+WHERE product_name LIKE '%拿鐵%'
+  AND price >= 130;`;
+
+<SqlPlayground id="sql-ch2-ex4" solution={ans27}>
+**第 4 題**　找出名稱裡有「拿鐵」、而且目前售價 **130 元以上**（含 130）的商品，列出名稱和價格。
+</SqlPlayground>
+
+export const ans28 = `SELECT order_id, store_id, total_amount
+FROM orders
+WHERE status = 'completed'
+  AND order_time >= '2025-01-01'
+  AND order_time <  '2025-02-01'
+ORDER BY total_amount DESC, order_id
+LIMIT 5;`;
+
+<SqlPlayground id="sql-ch2-ex5" ordered solution={ans28}>
+**第 5 題**　2025 年 1 月**已完成**（`status = 'completed'`）的訂單中，金額（`total_amount`）最高的 5 張是哪些？列出 `order_id`、`store_id`、`total_amount`，金額高的在前，金額一樣時 `order_id` 小的在前。
+</SqlPlayground>
+
+export const ans29 = `SELECT order_id, order_time, total_amount
+FROM orders
+WHERE customer_id IS NULL
+  AND channel = 'takeaway'
+  AND order_time >= '2025-12-31'
+  AND order_time <  '2026-01-01';`;
+
+<SqlPlayground id="sql-ch2-ex6" solution={ans29}>
+**第 6 題**　非會員（`customer_id` 是空值）在 2025 年 12 月 31 日當天的**外帶**訂單有哪些？列出 `order_id`、`order_time`、`total_amount`。
+</SqlPlayground>
+
+<Checklist
+	id="sql-ch2"
+	items={[
+		'用 <code>SELECT DISTINCT</code> 查過 <code>payment_method</code> 和 <code>status</code> 有哪些值',
+		'自己重現一次「<code>AND</code>、<code>OR</code> 沒加括號」的錯誤，並用括號修好',
+		'說得出為什麼時間欄位要用半開區間，而不是 <code>BETWEEN</code>',
+		'記住：用到 <code>&lt;&gt;</code>、<code>NOT IN</code> 時，先想 NULL 的列要不要',
+		'6 題練習題都答對',
+	]}
+/>
+
+<Quiz
+	id="sql-ch2"
+	questions={[
+		{
+			q: '要找出 email 是空值的會員，WHERE 該怎麼寫？',
+			options: ["email = NULL", "email IS NULL", "email = ''", "email = 'NULL'"],
+			answer: 1,
+			explain: '任何值和 NULL 用 = 比較，結果都是「不知道」，所以一筆都撈不到。判斷 NULL 一定要用 IS NULL 或 IS NOT NULL。',
+		},
+		{
+			q: "WHERE a = 1 AND b = 2 OR c = 3 會被資料庫理解成哪一種？",
+			options: ['a = 1 AND (b = 2 OR c = 3)', '(a = 1 AND b = 2) OR c = 3', '會報錯', '每家資料庫不一樣'],
+			answer: 1,
+			explain: 'AND 的優先順序比 OR 高，會先算。所以只要 AND 和 OR 一起出現，就自己加上括號，讓意思明確。',
+		},
+		{
+			q: '想查 2025 年 3 月一整個月的訂單，order_time 是 TIMESTAMP，哪個寫法最好？',
+			options: [
+				"order_time BETWEEN '2025-03-01' AND '2025-03-31'",
+				"order_time >= '2025-03-01' AND order_time <= '2025-03-31'",
+				"order_time >= '2025-03-01' AND order_time < '2025-04-01'",
+				"order_time LIKE '2025-03%'",
+			],
+			answer: 2,
+			explain: "前兩個都會漏掉 3 月 31 日 00:00 之後的訂單。半開區間（>= 這個月 1 號，< 下個月 1 號）最穩，不用管每個月有幾天。",
+		},
+		{
+			q: "gender 有 F、M 和 NULL 三種值，WHERE gender NOT IN ('F') 會留下哪些列？",
+			options: ['只有 M', 'M 和 NULL', '全部', '一列都沒有'],
+			answer: 0,
+			explain: "NULL NOT IN ('F') 的結果是「不知道」，WHERE 不會留下它。要包含 NULL 得另外加上 OR gender IS NULL。",
+		},
+	]}
+/>

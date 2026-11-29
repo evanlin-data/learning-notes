@@ -1,0 +1,340 @@
+---
+title: 7 取數思維：拆需求、對口徑、核對數字
+description: 收到一個取數需求，怎麼拆成 SQL、要先問清楚什麼、寫完怎麼確認數字是對的。這是我實習時學到最重要的一課。
+---
+
+import Quiz from '../../../components/Quiz.astro';
+import Checklist from '../../../components/Checklist.astro';
+import SqlPlayground from '../../../components/SqlPlayground.astro';
+
+**實務**，約 2 小時。
+
+:::note[本章目標]
+前面幾章學的是「怎麼寫」，這章學的是「寫什麼」和「怎麼確定寫對了」。工作上，SQL 跑得出來只是開始。真正難的是：需求方要的到底是什麼數字？你算出來的數字為什麼和別人的不一樣？
+:::
+
+## SQL 跑得出來，不代表數字是對的
+
+我實習時最常遇到的狀況，不是 SQL 報錯，而是 SQL 跑得出來、數字看起來也很合理，但主管看一眼就說：「這個數字不對吧？」
+
+回頭查才發現：我算的「入金」是全部的入金，需求方要的是扣掉出金後的淨入金；我算的「新客」是當月註冊的人，需求方要的是當月第一次入金的人。**SQL 沒有寫錯，是我理解錯需求。**
+
+這章整理的，就是我在幾十個需求裡反覆用到的方法。
+
+## 拆需求的公式
+
+任何一個取數需求，都可以拆成四個部分：
+
+> **顆粒度 Grain ＋ 維度 Dimension ＋ 指標 Metric ＋ 篩選與口徑 Filter**
+
+| 部分 | 回答什麼問題 | 對應到 SQL |
+|---|---|---|
+| **顆粒度** | 結果的每一列代表什麼？ | `GROUP BY` 的組合 |
+| **維度** | 用什麼角度切？回答「哪個？」 | `GROUP BY` 的欄位 |
+| **指標** | 要看什麼數字？回答「多少？」 | `SUM`、`COUNT`、`AVG`…… |
+| **篩選與口徑** | 哪些算、哪些不算？怎麼算？ | `WHERE`、`CASE WHEN`、JOIN 條件 |
+
+舉例：「幫我看 2025 年各門市每個月的營收」
+
+- 顆粒度：門市 × 月
+- 維度：門市、月份
+- 指標：營收
+- 篩選與口徑：2025 年；營收要不要扣退款？是折扣前還是折扣後？（這要問！）
+
+### 維度還是指標？
+
+判斷口訣：**問「哪個？」的是維度，問「多少？」的是指標。** 不要用資料型態判斷：`store_id`、`customer_id` 雖然是數字，但它們是維度，加總它們沒有意義。
+
+- 加一個維度，資料會被切得更細，列數變多。
+- 加一個指標，只是多看一個數字，列數不變。
+
+### 看輸出格式反推顆粒度
+
+需求方常常會給一個範例表格。看欄位就能反推顆粒度：**維度欄位的組合 = 顆粒度**。
+
+| 門市 | 月份 | 營收 | 訂單數 | 客單價 |
+|---|---|---|---|---|
+
+門市和月份是維度，後面三個是指標，所以結果每一列是「一間門市的一個月」。
+
+## 口徑：同一個名詞，不同的算法
+
+**口徑**是「這個數字怎麼算、哪些算進去、哪些排除」的規則。數字對不上時，十次有八次是口徑沒對齊。
+
+用島嶼咖啡 2025 年 12 月的「營收」看看，同一個名詞能有幾種算法：
+
+export const q1 = `SELECT
+    SUM(total_amount)                                     AS all_orders,          -- 含退款單
+    SUM(CASE WHEN status = 'completed' THEN total_amount END)            AS completed,  -- 只算已完成
+    SUM(CASE WHEN status = 'completed' THEN total_amount + discount END) AS before_discount  -- 已完成、折扣前
+FROM orders
+WHERE order_time >= '2025-12-01'
+  AND order_time <  '2026-01-01';`;
+
+<SqlPlayground sql={q1} />
+
+三個都可以叫「12 月營收」，差了好幾千元。財務要的可能是扣掉退款、折扣後的實收；行銷評估活動時可能想看折扣前的金額。沒有哪個絕對正確，**重點是你和需求方講的是同一個。**
+
+再看「12 月的活躍會員」：
+
+export const q2 = `SELECT
+    COUNT(DISTINCT customer_id)                                         AS any_order,     -- 有下單（含退款）
+    COUNT(DISTINCT CASE WHEN status = 'completed' THEN customer_id END) AS completed,     -- 有完成的消費
+    (SELECT COUNT(DISTINCT customer_id)
+     FROM orders
+     WHERE status = 'completed'
+       AND order_time >= DATE '2026-01-01' - INTERVAL 90 DAY
+       AND order_time <  '2026-01-01')                                  AS last_90_days   -- 近 90 天有消費
+FROM orders
+WHERE order_time >= '2025-12-01'
+  AND order_time <  '2026-01-01';`;
+
+<SqlPlayground sql={q2} />
+
+225、222、309，三個定義都說得通。「活躍」本來就沒有統一的定義，我實習時遇到的「活躍使用者」，有的需求看有沒有登入、有的看有沒有交易、有的看有沒有入金，每次都要先問。
+
+島嶼咖啡常見的易混名詞：
+
+| 名詞 | 可能的意思 | 要問什麼 |
+|---|---|---|
+| 營收 | 含不含退款？折扣前還是折扣後？ | 「是實收金額嗎？退款單要扣掉嗎？」 |
+| 新會員 | 當月**註冊**的人？還是當月**第一次消費**的人？ | 兩個數字不一樣（12 月是 11 人和 10 人） |
+| 活躍會員 | 有下單？有完成消費？近 30 天？近 90 天？ | 「怎樣算活躍？看多長的期間？」 |
+| 客單價 | 每張訂單的平均？還是每位客人的平均消費？ | 分母是訂單數還是人數 |
+| 月份 | 下單日？付款日？退款日？ | 跨月的訂單算哪個月 |
+
+## 收到需求先問的問題
+
+這份清單是從我實習時整理的「收到需求先問的 10 題」改寫的，換成咖啡店的情境：
+
+1. **對象是誰？** 全部顧客、只看會員、新會員、某個活動的參加者？
+2. **顆粒度是什麼？** 每一列是一位會員、一張訂單、一間店、一天？
+3. **時間怎麼算？** 日曆月、活動期間、加入後 30 天、截至某一天？
+4. **範圍怎麼限制？** 哪些門市、哪些通路？新店要不要算？
+5. **有沒有要排除的？** 退款單、測試帳號、員工消費？
+6. **指標的定義？** 營收是實收還是折扣前？「數量」是杯數還是訂單數？
+7. **商品怎麼分？** 用現在的類別，還是當時的類別？停售的算不算？
+8. **有沒有門檻？** 例如「消費滿 3 次」、「金額 500 以上」，含不含等於？
+9. **資料以哪張表為準？** 有沒有現成的報表數字要對齊？
+10. **JOIN 之後，顆粒度會不會變？**（這題問自己）
+
+不用每次全部問，但寫 SQL 之前，至少把 1、2、3、6 確認清楚。我習慣把確認過的口徑直接寫在 SQL 開頭的註解裡，交付時一起給需求方看：
+
+```sql
+-- 需求：2025 Q4 各城市新會員的首購表現
+-- 口徑：
+--   新會員 = signup_date 在 2025-10-01 ~ 2025-12-31 的會員
+--   首購   = 加入後 30 天內（不含第 30 天）的第一張「已完成」訂單
+--   城市   = 會員資料上的居住城市（不是消費門市的城市）
+```
+
+## 核對數字：交出去之前的檢查清單
+
+SQL 寫完、數字出來，先不要急著交。我實習後期養成的習慣，是每個需求都跑一輪這些檢查：
+
+1. **顆粒度對嗎？** 結果的 `COUNT(*)` 等於 key 的 `COUNT(DISTINCT ...)` 嗎？有沒有因為 JOIN 多出重複的列？
+2. **列數合理嗎？** 6 間店 × 12 個月應該是 72 列，少了是哪裡不見了？
+3. **總數對得上嗎？** 拿另一個來源（gold 表、上個月的報表、財務的數字）比總和。
+4. **抽查一筆。** 挑一位會員或一間店，用最簡單的 SQL 從明細直接算，看和結果一不一樣。
+5. **NULL 和異常值。** 有沒有不該是 NULL 的 NULL？有沒有負數、離譜的大數字？
+6. **邊界。** 第一天和最後一天的資料有沒有算進去？時區對嗎？
+7. **趨勢合理嗎？** 和上個月、去年同期比，突然暴增或暴跌，要能解釋原因。
+
+這裡示範第 1 和第 4 項，用的是第 4 章「每個商品的累計銷量」：
+
+export const q3 = `-- 檢查 1：結果的顆粒度是「一個商品」嗎？
+WITH result AS (
+    SELECT p.product_id, p.product_name, COALESCE(SUM(oi.quantity), 0) AS qty
+    FROM products AS p
+    LEFT JOIN order_items AS oi ON oi.product_id = p.product_id
+    GROUP BY p.product_id, p.product_name
+)
+SELECT
+    COUNT(*)                   AS row_count,
+    COUNT(DISTINCT product_id) AS distinct_products,
+    (SELECT COUNT(*) FROM products) AS products_in_master,   -- 商品主檔有幾個
+    SUM(qty)                   AS total_qty,
+    (SELECT SUM(quantity) FROM order_items) AS total_qty_raw  -- 明細直接加總
+FROM result;`;
+
+<SqlPlayground sql={q3} />
+
+列數 = 不重複商品數 = 商品主檔的數量；加總後的數量 = 明細直接加總。四個數字都對上，就可以放心了。
+
+export const q4 = `-- 檢查 4：抽查一個商品，從最原始的明細直接數
+SELECT SUM(quantity) AS latte_qty
+FROM order_items
+WHERE product_id = 2;   -- 拿鐵`;
+
+<SqlPlayground sql={q4} />
+
+:::tip[數字對不上時的排查順序]
+1. **先對口徑**，不要先懷疑資料：時間範圍、包不包含退款、新會員的定義……
+2. **再對範圍**：門市、通路、會員與非會員。
+3. **再查 JOIN**：有沒有 fan-out？有沒有 INNER JOIN 讓資料消失？
+4. **最後才懷疑資料本身**：資料有沒有延遲、有沒有重複。
+
+把兩邊的數字拆到更細（例如每天、每間店）再比，通常很快就能找到差在哪一天、哪一間店。
+:::
+
+## 完整演練：從需求到交付
+
+最後把整章串起來，走一次完整流程。
+
+**收到的需求：**
+
+> 行銷部：想了解 2025 年 Q4 新加入的會員表現，請依城市提供：新會員數、加入後 30 天內有首購的人數、首購率、首購平均金額。
+
+**第 1 步：拆需求**
+
+- 顆粒度：一個城市（結果每列一個城市）
+- 維度：城市
+- 指標：新會員數、30 天內首購人數、首購率、首購平均金額
+- 篩選與口徑：要確認「新會員」「首購」「城市」的定義
+
+**第 2 步：確認口徑**（問完之後寫下來）
+
+- 新會員：`signup_date` 在 2025-10-01 到 2025-12-31
+- 首購：加入後 30 天內的第一張**已完成**訂單；12 月底才加入的人還沒滿 30 天，先照實際資料算，交付時加註說明
+- 城市：會員資料上的居住城市
+
+**第 3 步：寫 SQL**（每一步一個 CTE，方便檢查）
+
+export const q5 = `WITH new_members AS (          -- 2025 Q4 新會員
+    SELECT customer_id, city, signup_date
+    FROM customers
+    WHERE signup_date >= '2025-10-01'
+      AND signup_date <  '2026-01-01'
+),
+first_orders AS (               -- 每位新會員的第一張已完成訂單
+    SELECT o.customer_id, o.order_time, o.total_amount
+    FROM orders AS o
+    JOIN new_members AS nm ON nm.customer_id = o.customer_id
+    WHERE o.status = 'completed'
+    QUALIFY ROW_NUMBER() OVER (PARTITION BY o.customer_id ORDER BY o.order_time, o.order_id) = 1
+),
+joined AS (                     -- 顆粒度：一位新會員（LEFT JOIN，沒消費的也要留著）
+    SELECT
+        nm.customer_id,
+        nm.city,
+        CASE WHEN fo.order_time < nm.signup_date + INTERVAL 30 DAY THEN 1 ELSE 0 END AS converted,
+        CASE WHEN fo.order_time < nm.signup_date + INTERVAL 30 DAY THEN fo.total_amount END AS first_amount
+    FROM new_members AS nm
+    LEFT JOIN first_orders AS fo ON fo.customer_id = nm.customer_id
+)
+SELECT
+    city,
+    COUNT(*)                                  AS new_members,
+    SUM(converted)                            AS converted_30d,
+    ROUND(100.0 * SUM(converted) / COUNT(*), 1) AS conversion_pct,
+    ROUND(AVG(first_amount))                  AS avg_first_amount
+FROM joined
+GROUP BY city
+ORDER BY new_members DESC;`;
+
+<SqlPlayground sql={q5} />
+
+**第 4 步：核對**
+
+export const q6 = `-- 新會員總數對得上嗎？顆粒度有沒有被 JOIN 放大？
+WITH new_members AS (
+    SELECT customer_id FROM customers
+    WHERE signup_date >= '2025-10-01' AND signup_date < '2026-01-01'
+)
+SELECT
+    (SELECT COUNT(*) FROM new_members)                  AS new_members,
+    (SELECT COUNT(DISTINCT customer_id) FROM new_members) AS distinct_members;`;
+
+<SqlPlayground sql={q6} />
+
+結果各城市的新會員數加起來是 53，和這裡一致，也沒有重複。再抽一位新會員，用最簡單的 SQL 看他的訂單，確認首購判斷正確，就可以交付了。
+
+**第 5 步：交付時附上說明**
+
+> 各城市 Q4 新會員首購表現如附表。口徑：新會員為 10/1–12/31 註冊；首購為加入後 30 天內第一張已完成訂單；城市為會員登記的居住城市。12 月下旬加入的會員觀察期不滿 30 天，首購率可能偏低，建議 1 月底再更新一次。
+
+最後這段說明很重要：它讓需求方知道數字怎麼來的，也提前回答了「為什麼台中的首購率這麼低」這類問題可能的原因（人數少、觀察期不足）。
+
+## 練習題
+
+export const ex1 = `SELECT COUNT(*) AS new_by_first_purchase
+FROM (
+    SELECT customer_id, MIN(order_time) AS first_time
+    FROM orders
+    WHERE status = 'completed'
+      AND customer_id IS NOT NULL
+    GROUP BY customer_id
+)
+WHERE first_time >= '2025-12-01'
+  AND first_time <  '2026-01-01';`;
+
+<SqlPlayground id="sql-ch7-ex1" solution={ex1}>
+**第 1 題**　口徑換成「**當月第一次完成消費**的會員」，2025 年 12 月的新會員有幾位？答案只要一個數字。
+</SqlPlayground>
+
+export const ex2 = `SELECT
+    store_id,
+    COUNT(*)                     AS orders,
+    COUNT(DISTINCT customer_id)  AS members,
+    ROUND(SUM(total_amount) * 1.0 / COUNT(DISTINCT customer_id), 1) AS spend_per_member
+FROM orders
+WHERE status = 'completed'
+  AND customer_id IS NOT NULL
+  AND order_time >= '2025-12-01'
+  AND order_time <  '2026-01-01'
+GROUP BY store_id;`;
+
+<SqlPlayground id="sql-ch7-ex2" solution={ex2}>
+**第 2 題**　需求：「2025 年 12 月各門市的**會員**消費：訂單數、不重複會員數、每位會員平均消費金額」。口徑：只算已完成訂單、只算會員訂單；每位會員平均消費 = 會員訂單的總金額 ÷ 不重複會員數，**四捨五入到小數第 1 位**。
+</SqlPlayground>
+
+export const ex3 = `SELECT
+    COUNT(*)                                         AS row_count,
+    COUNT(DISTINCT (sale_date, store_id))            AS distinct_keys,
+    SUM(order_count)                                 AS gold_orders,
+    (SELECT COUNT(*) FROM orders WHERE status = 'completed') AS silver_orders
+FROM gold.dws_store_sales_daily;`;
+
+<SqlPlayground id="sql-ch7-ex3" solution={ex3}>
+**第 3 題**　替 `gold.dws_store_sales_daily` 做一次核對，一句 SQL 輸出四個數字：表的列數、`sale_date + store_id` 的不重複組合數、天級表的訂單數加總、`silver.orders` 裡已完成訂單的總數。
+</SqlPlayground>
+
+<Checklist
+	id="sql-ch7"
+	items={[
+		'拿一個工作或課堂上的需求，拆成顆粒度、維度、指標、口徑四部分',
+		'說得出「營收」和「活躍會員」至少各兩種不同的口徑',
+		'交付 SQL 時，在開頭用註解寫下口徑',
+		'3 題練習題都答對',
+	]}
+/>
+
+<Quiz
+	id="sql-ch7"
+	questions={[
+		{
+			q: '你的營收數字和財務的報表差了 3%，第一步應該做什麼？',
+			options: ['懷疑資料有問題，回報資料工程師', '先確認雙方的口徑：時間範圍、是否扣退款、折扣前後', '重寫一次 SQL', '用財務的數字就好'],
+			answer: 1,
+			explain: '數字對不上，大部分是口徑沒對齊。先比對定義，再把數字拆細（每天、每店）找出差異在哪。',
+		},
+		{
+			q: '下列哪個是「維度」？',
+			options: ['營收', '訂單數', 'store_id', '客單價'],
+			answer: 2,
+			explain: 'store_id 雖然是數字，但它回答的是「哪間店？」，是切資料的角度。加總 store_id 沒有任何意義。',
+		},
+		{
+			q: '需求的範例表格欄位是「城市｜通路｜月份｜訂單數｜營收」，結果的顆粒度是？',
+			options: ['一張訂單', '城市 × 通路 × 月份', '城市', '月份'],
+			answer: 1,
+			explain: '維度欄位（城市、通路、月份）的組合就是顆粒度，訂單數和營收是指標。',
+		},
+		{
+			q: '寫完 SQL 後，怎麼快速檢查有沒有因為 JOIN 產生重複的列？',
+			options: ['看 SQL 有沒有報錯', '比較 COUNT(*) 和 key 的 COUNT(DISTINCT ...)', '看第一列的數字', '跑兩次看結果一不一樣'],
+			answer: 1,
+			explain: '如果 COUNT(*) 比 key 的不重複數多，代表同一個 key 出現不只一次，顆粒度被 JOIN 放大了。',
+		},
+	]}
+/>

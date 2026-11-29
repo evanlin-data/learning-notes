@@ -1,0 +1,415 @@
+---
+title: 11 BI 實戰：從 silver 做出 gold
+description: 七個資料分析師真的會遇到的案例：月營收儀表板、同店比較、商品組合、留存分析、RFM 分群、會員等級流動，最後親手做一張 gold 報表表並核對。
+---
+
+import Quiz from '../../../components/Quiz.astro';
+import Checklist from '../../../components/Checklist.astro';
+import SqlPlayground from '../../../components/SqlPlayground.astro';
+
+**實戰**，約 3–4 小時，可以分好幾次做。
+
+:::note[本章目標]
+把前十章的東西全部用上。每個案例都照第 7 章的流程走：**需求 → 拆解 → SQL → 解讀**。建議先自己試著寫，卡住了再看範例。範例不是唯一解，結果一樣、寫法清楚就是好答案。
+:::
+
+## 案例 1：月營收儀表板
+
+> **需求（營運主管）：** 做一張每月的營收總覽：營收、訂單數、客單價，以及月增率和年增率。
+
+**拆解**
+
+- 顆粒度：月
+- 指標：營收、訂單數、客單價、MoM %、YoY %
+- 口徑：只算已完成訂單；客單價 = 營收 ÷ 訂單數（**SUM／SUM**，不是平均的平均）
+- 資料來源：gold 層的天級表剛好夠用（第 6 章：先找 gold）
+
+export const q1 = `WITH monthly AS (
+    SELECT
+        date_trunc('month', sale_date) AS month,
+        SUM(revenue)                   AS revenue,
+        SUM(order_count)               AS orders
+    FROM gold.dws_store_sales_daily
+    GROUP BY date_trunc('month', sale_date)
+)
+SELECT
+    strftime(month, '%Y-%m')                                       AS month,
+    revenue,
+    orders,
+    ROUND(revenue * 1.0 / orders, 1)                               AS avg_order_value,
+    ROUND(100.0 * (revenue / LAG(revenue) OVER (ORDER BY month) - 1), 1)     AS mom_pct,
+    ROUND(100.0 * (revenue / LAG(revenue, 12) OVER (ORDER BY month) - 1), 1) AS yoy_pct
+FROM monthly
+ORDER BY month;`;
+
+<SqlPlayground sql={q1} />
+
+**解讀**
+
+- 每年夏天（6–8 月）營收比較高，冬天比較低，這是季節性。所以「12 月比 11 月少」不一定是壞事，**年增率**比月增率更能看出真正的成長。
+- 2025 年下半年的年增率明顯變高，原因在下一個案例。
+- `strftime(month, '%Y-%m')` 把日期格式化成 `2025-12` 這種好讀的文字。Databricks 的寫法是 `date_format(month, 'yyyy-MM')`。
+
+## 案例 2：同店比較
+
+> **需求（財務）：** 2025 年營收比 2024 年成長多少？
+
+直接算全公司的成長率：
+
+export const q2 = `SELECT
+    SUM(CASE WHEN order_time <  '2025-01-01' THEN total_amount END) AS rev_2024,
+    SUM(CASE WHEN order_time >= '2025-01-01' THEN total_amount END) AS rev_2025,
+    ROUND(100.0 * (SUM(CASE WHEN order_time >= '2025-01-01' THEN total_amount END)
+                 / SUM(CASE WHEN order_time <  '2025-01-01' THEN total_amount END) - 1), 1) AS growth_pct
+FROM orders
+WHERE status = 'completed';`;
+
+<SqlPlayground sql={q2} />
+
+成長 23.2%，看起來很棒。但 2025 年 7 月開了新的苓雅店，**新店的營收是「多開一間店」帶來的，不是既有門市生意變好**。零售業的標準做法是**同店比較**（same-store sales）：只比較兩個期間都完整營業的門市。
+
+export const q3 = `WITH yearly AS (
+    SELECT
+        store_id,
+        SUM(CASE WHEN order_time >= '2024-01-01' AND order_time < '2025-01-01' THEN total_amount END) AS rev_2024,
+        SUM(CASE WHEN order_time >= '2025-01-01' AND order_time < '2026-01-01' THEN total_amount END) AS rev_2025
+    FROM orders
+    WHERE status = 'completed'
+    GROUP BY store_id
+)
+SELECT
+    CASE WHEN s.opened_on <= DATE '2024-01-01'
+         THEN '同店（2024 年以前開幕）' ELSE '新店' END              AS store_group,
+    SUM(y.rev_2024)                                                   AS rev_2024,
+    SUM(y.rev_2025)                                                   AS rev_2025,
+    ROUND(100.0 * (SUM(y.rev_2025) * 1.0 / SUM(y.rev_2024) - 1), 1)   AS growth_pct
+FROM yearly AS y
+JOIN stores AS s ON s.store_id = y.store_id
+GROUP BY store_group
+ORDER BY store_group;`;
+
+<SqlPlayground sql={q3} />
+
+**解讀：** 同店成長是 13.5%，整體成長的 23.2% 裡，將近 10 個百分點是新店貢獻的。兩個數字都對，但回答的問題不同：「公司總共多賺多少」看整體；「既有門市的生意有沒有變好」看同店。交付時兩個都給，並說明差異。
+
+用條件判斷門市是不是「同店」，而不是寫死 `WHERE store_id <> 6`，好處是明年再開新店，SQL 不用改。
+
+## 案例 3：哪些商品常常一起買？
+
+> **需求（商品部）：** 想設計套餐組合，哪些商品最常出現在同一張訂單？
+
+**拆解：** 顆粒度是「一對商品」，指標是「一起出現的訂單數」。做法是 `order_items` 自己 JOIN 自己，條件是同一張訂單、不同商品。
+
+export const q4 = `SELECT
+    p1.product_name AS product_a,
+    p2.product_name AS product_b,
+    COUNT(*)        AS orders_together
+FROM order_items AS a
+JOIN order_items AS b
+  ON  a.order_id   = b.order_id
+  AND a.product_id < b.product_id          -- 用 < 而不是 <>，避免 (A,B) 和 (B,A) 各算一次
+JOIN products AS p1 ON p1.product_id = a.product_id
+JOIN products AS p2 ON p2.product_id = b.product_id
+GROUP BY p1.product_name, p2.product_name
+ORDER BY orders_together DESC, product_a, product_b
+LIMIT 10;`;
+
+<SqlPlayground sql={q4} />
+
+`a.product_id < b.product_id` 是這題的關鍵：用 `<>` 的話，「拿鐵＋可頌」和「可頌＋拿鐵」會各算一次，每一對都重複；`<` 讓每一對只出現一次，也排除了和自己配對。
+
+**解讀：** 排名前面的大多是兩杯咖啡（兩個人一起來）。「咖啡 + 甜點」中最常見的是拿鐵配可頌、拿鐵配巴斯克乳酪蛋糕，可以優先考慮做成套餐。實務上還會算「支持度」和「信賴度」等指標，排除單純因為熱賣才常出現的組合。
+
+## 案例 4：會員留存（Cohort 分析）
+
+> **需求（會員經營）：** 新會員第一次消費之後，接下來幾個月還會回來嗎？
+
+**拆解**
+
+- 依「第一次消費的月份」把會員分成一群一群（cohort）
+- 每群在第 1、2、3、6 個月後，還有消費的比例
+- 顆粒度：一個 cohort（首購月份）
+
+export const q5 = `WITH member_months AS (        -- 每位會員有消費的月份（去重）
+    SELECT DISTINCT customer_id, date_trunc('month', order_time) AS month
+    FROM orders
+    WHERE status = 'completed' AND customer_id IS NOT NULL
+),
+cohorts AS (                    -- 每位會員的首購月份
+    SELECT customer_id, MIN(month) AS cohort_month
+    FROM member_months
+    GROUP BY customer_id
+),
+activity AS (                   -- 每次消費是首購後第幾個月
+    SELECT
+        c.cohort_month,
+        c.customer_id,
+        date_diff('month', c.cohort_month, m.month) AS month_n
+    FROM cohorts AS c
+    JOIN member_months AS m ON m.customer_id = c.customer_id
+)
+SELECT
+    strftime(cohort_month, '%Y-%m') AS cohort,
+    COUNT(DISTINCT customer_id)     AS members,
+    -- 還沒走到第 n 個月的 cohort 顯示 NULL，不是 0%
+    CASE WHEN cohort_month <= DATE '2025-11-01' THEN
+        ROUND(100.0 * COUNT(DISTINCT CASE WHEN month_n = 1 THEN customer_id END) / COUNT(DISTINCT customer_id)) END AS m1_pct,
+    CASE WHEN cohort_month <= DATE '2025-10-01' THEN
+        ROUND(100.0 * COUNT(DISTINCT CASE WHEN month_n = 2 THEN customer_id END) / COUNT(DISTINCT customer_id)) END AS m2_pct,
+    CASE WHEN cohort_month <= DATE '2025-09-01' THEN
+        ROUND(100.0 * COUNT(DISTINCT CASE WHEN month_n = 3 THEN customer_id END) / COUNT(DISTINCT customer_id)) END AS m3_pct,
+    CASE WHEN cohort_month <= DATE '2025-06-01' THEN
+        ROUND(100.0 * COUNT(DISTINCT CASE WHEN month_n = 6 THEN customer_id END) / COUNT(DISTINCT customer_id)) END AS m6_pct
+FROM activity
+WHERE cohort_month >= '2025-01-01'
+GROUP BY cohort_month
+ORDER BY cohort_month;`;
+
+<SqlPlayground sql={q5} />
+
+**兩個容易犯的錯**
+
+1. **還沒發生 ≠ 0%。** 資料只到 2025 年 12 月，12 月的 cohort 根本還沒有「下個月」。如果顯示 0%，看的人會以為這群會員全部流失了。上面用 `CASE WHEN` 讓還觀察不到的格子顯示 NULL。
+2. **每群人數很少時，比例會跳來跳去。** 6 月只有 5 個人，1 個人的差別就是 20%。交付時要附上每群的人數，提醒看的人不要過度解讀。
+
+`date_diff('month', 開始, 結束)` 算兩個日期差幾個月。Databricks 可以用 `months_between(結束, 開始)`（回傳小數）或 `datediff(MONTH, 開始, 結束)`。
+
+## 案例 5：RFM 會員分群
+
+> **需求（行銷）：** 年底想針對不同的會員發不同的優惠，請幫會員分群。
+
+**RFM** 是經典的分群方法，用三個指標描述每位會員：
+
+- **R**ecency：最近一次消費距今幾天（越小越好）
+- **F**requency：消費次數（越多越好）
+- **M**onetary：消費金額（越多越好）
+
+export const q6 = `WITH base AS (                 -- 每位會員 2025 年的 R、F、M
+    SELECT
+        customer_id,
+        date_diff('day', MAX(CAST(order_time AS DATE)), DATE '2025-12-31') AS recency_days,
+        COUNT(*)                                                         AS frequency,
+        SUM(total_amount)                                                AS monetary
+    FROM orders
+    WHERE status = 'completed'
+      AND customer_id IS NOT NULL
+      AND order_time >= '2025-01-01' AND order_time < '2026-01-01'
+    GROUP BY customer_id
+),
+scored AS (                     -- 各分成 3 等份：3 分最好、1 分最差
+    SELECT
+        *,
+        NTILE(3) OVER (ORDER BY recency_days DESC, customer_id) AS r,
+        NTILE(3) OVER (ORDER BY frequency, customer_id)         AS f,
+        NTILE(3) OVER (ORDER BY monetary, customer_id)          AS m
+    FROM base
+)
+SELECT
+    CASE
+        WHEN r = 3 AND f = 3  THEN '1 忠實常客'
+        WHEN r = 3            THEN '2 新客或偶爾來'
+        WHEN f = 3            THEN '3 快流失的常客'
+        WHEN r = 1            THEN '5 已沉睡'
+        ELSE                       '4 一般'
+    END                       AS segment,
+    COUNT(*)                  AS members,
+    ROUND(AVG(recency_days))  AS avg_recency_days,
+    ROUND(AVG(frequency), 1)  AS avg_orders,
+    ROUND(AVG(monetary))      AS avg_spend
+FROM scored
+GROUP BY segment
+ORDER BY segment;`;
+
+<SqlPlayground sql={q6} />
+
+- `NTILE(3)` 把排好序的資料平均切成 3 份，依序編號 1、2、3。Recency 是天數越少越好，所以要 `DESC` 排，讓最近來過的人拿到 3 分。
+- `ORDER BY` 最後加上 `customer_id`：同分的人很多，不加的話每次執行分到哪一組可能不一樣（第 2 章：讓排序穩定）。
+- 分群的規則（`CASE WHEN`）沒有標準答案，要和行銷一起討論。例如「快流失的常客」很值得救：他們以前常來，但最近一個月沒出現。
+
+**解讀與建議：** 「快流失的常客」平均消費金額很高，但平均將近一個月沒來，適合發「好久不見」的回流優惠；「已沉睡」的會員人數最多，但價值低，可以用成本較低的方式喚醒。
+
+## 案例 6：會員等級流動
+
+> **需求（會員經營）：** 上半年的金卡會員，到年底還是金卡嗎？
+
+**拆解：** 這是快照表的經典用法（第 6 章），比較兩個時間點的快照。顆粒度是「6 月底的等級」，指標是「年底各等級的人數」，做成一張交叉表。
+
+export const q7 = `SELECT
+    jun.member_level                                        AS level_jun,
+    COUNT(*) FILTER (WHERE dec.member_level = 'gold')       AS to_gold,
+    COUNT(*) FILTER (WHERE dec.member_level = 'silver')     AS to_silver,
+    COUNT(*) FILTER (WHERE dec.member_level = 'regular')    AS to_regular,
+    COUNT(*)                                                AS total
+FROM gold.member_snapshot_monthly AS jun
+JOIN gold.member_snapshot_monthly AS dec
+  ON  dec.customer_id   = jun.customer_id
+  AND dec.snapshot_date = '2025-12-31'
+WHERE jun.snapshot_date = '2025-06-30'
+GROUP BY jun.member_level
+ORDER BY CASE jun.member_level WHEN 'gold' THEN 1 WHEN 'silver' THEN 2 ELSE 3 END;`;
+
+<SqlPlayground sql={q7} />
+
+**解讀：** 6 月底的 68 位金卡會員，年底有 56 位維持金卡（保留率 82%），11 位降成銀卡。銀卡升金卡的有 16 位。`ORDER BY CASE ...` 是讓等級照「金、銀、一般」的業務順序排，而不是照字母順序。
+
+注意這裡用的是 INNER JOIN：6 月底之後才加入的會員不在 6 月的快照裡，所以不會出現在這張表。如果需求是「年底各等級的人從哪裡來」，就要從 12 月的快照出發 LEFT JOIN 6 月的快照，新會員的 6 月等級會是 NULL。
+
+## 案例 7：親手做一張 gold 表
+
+> **需求（BI 團隊）：** 儀表板每次都從明細算「每間店每月」的 KPI 太慢了，請做成一張彙總表，每天更新。
+
+這就是 gold 層的表是怎麼來的。照第 6、9 章學的：定義顆粒度、從 silver 計算、存成表、最後核對。
+
+export const q8 = `-- 顆粒度：門市 × 月；只算已完成訂單
+CREATE OR REPLACE TABLE sandbox.dws_store_monthly AS
+WITH orders_m AS (
+    SELECT
+        store_id,
+        date_trunc('month', order_time) AS month,
+        COUNT(*)                        AS order_count,
+        COUNT(DISTINCT customer_id)     AS member_count,   -- 不重複人數：在這個顆粒度直接算
+        SUM(total_amount)               AS revenue,
+        SUM(discount)                   AS discount
+    FROM orders
+    WHERE status = 'completed'
+    GROUP BY store_id, date_trunc('month', order_time)
+),
+items_m AS (                                              -- 品項的指標先在自己的顆粒度彙總，避免 fan-out
+    SELECT
+        o.store_id,
+        date_trunc('month', o.order_time)                                        AS month,
+        SUM(oi.quantity)                                                         AS cups,
+        SUM(CASE WHEN p.category = 'coffee' THEN oi.quantity * oi.unit_price END) AS coffee_sales
+    FROM order_items AS oi
+    JOIN orders   AS o ON o.order_id   = oi.order_id
+    JOIN products AS p ON p.product_id = oi.product_id
+    WHERE o.status = 'completed'
+    GROUP BY o.store_id, date_trunc('month', o.order_time)
+)
+SELECT
+    om.store_id,
+    CAST(om.month AS DATE)                        AS month,
+    om.order_count,
+    om.member_count,
+    om.revenue,
+    om.discount,
+    im.cups,
+    im.coffee_sales,
+    ROUND(om.revenue * 1.0 / om.order_count, 1)  AS avg_order_value
+FROM orders_m AS om
+JOIN items_m  AS im ON im.store_id = om.store_id AND im.month = om.month;
+
+-- 核對 1：顆粒度
+SELECT
+    COUNT(*)                              AS row_count,
+    COUNT(DISTINCT (store_id, month))     AS distinct_keys,
+    -- 核對 2：和天級表比總營收、總單數
+    SUM(revenue)                          AS revenue,
+    (SELECT SUM(revenue) FROM gold.dws_store_sales_daily)     AS revenue_daily,
+    SUM(order_count)                      AS orders,
+    (SELECT SUM(order_count) FROM gold.dws_store_sales_daily) AS orders_daily
+FROM sandbox.dws_store_monthly;`;
+
+<SqlPlayground sql={q8} />
+
+列數等於 key 的不重複數，營收和單數都和天級表一致，這張表就可以交給儀表板使用了。幾個設計重點：
+
+- **訂單的指標和品項的指標分開算**，各自在自己的顆粒度彙總好，最後才用「門市 + 月」接起來（第 4 章 fan-out）。
+- **不重複會員數在月的顆粒度直接算**，因為它不能從天級表加總（第 6 章）。
+- **客單價可以存，但使用時要小心**：之後要算「全公司」或「一整年」的客單價，要用 `SUM(revenue) / SUM(order_count)`，不能把這一欄平均。好的 gold 表會在說明文件寫清楚哪些欄位可以加總、哪些不行。
+
+## 練習題
+
+export const ex1 = `WITH yearly AS (
+    SELECT
+        store_id,
+        SUM(CASE WHEN order_time >= '2024-01-01' AND order_time < '2025-01-01' THEN total_amount END) AS rev_2024,
+        SUM(CASE WHEN order_time >= '2025-01-01' AND order_time < '2026-01-01' THEN total_amount END) AS rev_2025
+    FROM orders
+    WHERE status = 'completed'
+    GROUP BY store_id
+)
+SELECT
+    s.store_name,
+    y.rev_2024,
+    y.rev_2025,
+    ROUND(100.0 * (y.rev_2025 * 1.0 / y.rev_2024 - 1), 1) AS growth_pct
+FROM yearly AS y
+JOIN stores AS s ON s.store_id = y.store_id
+WHERE s.opened_on <= DATE '2024-01-01'
+ORDER BY growth_pct DESC;`;
+
+<SqlPlayground id="sql-ch11-ex1" ordered solution={ex1}>
+**第 1 題**　同店比較的明細：列出 2024 年以前開幕的每間門市的名稱、2024 年營收、2025 年營收、成長率（%，**小數第 1 位**），依成長率**由高到低**排列。只算已完成訂單。
+</SqlPlayground>
+
+export const ex2 = `SELECT
+    p.product_name,
+    COUNT(*) AS orders_together
+FROM order_items AS a
+JOIN order_items AS b
+  ON  b.order_id   = a.order_id
+  AND b.product_id <> a.product_id
+JOIN products AS p ON p.product_id = b.product_id
+WHERE a.product_id = 12
+GROUP BY p.product_name
+ORDER BY orders_together DESC
+LIMIT 3;`;
+
+<SqlPlayground id="sql-ch11-ex2" ordered solution={ex2}>
+**第 2 題**　最常和**可頌**（`product_id = 12`）出現在同一張訂單的前 3 個商品是什麼？列出商品名稱和一起出現的訂單數，由多到少排列。
+</SqlPlayground>
+
+export const ex3 = `SELECT COUNT(*) AS upgraded
+FROM gold.member_snapshot_monthly AS jun
+JOIN gold.member_snapshot_monthly AS dec
+  ON  dec.customer_id   = jun.customer_id
+  AND dec.snapshot_date = '2025-12-31'
+WHERE jun.snapshot_date = '2025-06-30'
+  AND jun.member_level  = 'regular'
+  AND dec.member_level  = 'gold';`;
+
+<SqlPlayground id="sql-ch11-ex3" solution={ex3}>
+**第 3 題**　2025 年 6 月底還是一般會員（`regular`），到 12 月底**直接升到金卡**（`gold`）的會員有幾位？
+</SqlPlayground>
+
+<Checklist
+	id="sql-ch11"
+	items={[
+		'說得出整體成長和同店成長的差別，以及各自回答什麼問題',
+		'做出留存表時，讓「還沒發生的月份」顯示 NULL 而不是 0%',
+		'用 <code>a.id &lt; b.id</code> 的技巧找出商品組合',
+		'自己做一張 gold 表，並和另一個來源核對總數',
+		'3 題練習題都答對',
+	]}
+/>
+
+<Quiz
+	id="sql-ch11"
+	questions={[
+		{
+			q: '公司今年開了 3 間新店，整體營收成長 30%。要評估「既有門市的經營有沒有進步」，該看什麼？',
+			options: ['整體營收成長率', '同店營收成長率', '新店的營收', '客單價'],
+			answer: 1,
+			explain: '整體成長包含新店帶來的營收。只比較兩期都完整營業的門市，才能看出既有門市本身的變化。',
+		},
+		{
+			q: '找商品組合時，order_items 自己 JOIN 自己，條件為什麼用 a.product_id < b.product_id？',
+			options: ['比較快', '讓每一對商品只出現一次，也排除和自己配對', '語法規定', '只是習慣'],
+			answer: 1,
+			explain: '用 <> 會讓 (A,B) 和 (B,A) 各出現一次；用 < 每一對只會出現一次，而且 a 不可能和自己配對。',
+		},
+		{
+			q: '留存表中，12 月才首購的會員，「第 1 個月留存率」應該顯示什麼？',
+			options: ['0%', '100%', 'NULL（還觀察不到）', '和 11 月一樣'],
+			answer: 2,
+			explain: '資料只到 12 月，下個月還沒發生。顯示 0% 會讓人誤以為這群人全部流失了。',
+		},
+		{
+			q: '做 gold 表時，訂單金額和品項數量為什麼要分開彙總再 JOIN？',
+			options: ['比較好看', '避免訂單金額被品項數重複計算（fan-out）', 'SQL 規定', '速度比較慢但比較安全'],
+			answer: 1,
+			explain: '一張訂單有多個品項。先各自彙總到「門市 × 月」，再用相同的顆粒度 JOIN，就不會有 fan-out。',
+		},
+	]}
+/>

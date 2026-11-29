@@ -1,0 +1,352 @@
+---
+title: 3 彙總與分組：GROUP BY、HAVING、CASE WHEN
+description: 用 COUNT、SUM、AVG 把幾萬列資料變成幾個數字，用 GROUP BY 分組比較，用 CASE WHEN 做條件彙總。報表裡的數字幾乎都是這樣算出來的。
+---
+
+import Quiz from '../../../components/Quiz.astro';
+import Checklist from '../../../components/Checklist.astro';
+import SqlPlayground from '../../../components/SqlPlayground.astro';
+
+**入門**，約 2 小時。
+
+:::note[本章目標]
+從「把資料撈出來」進到「把資料算成數字」：總共幾張訂單、每間店營收多少、哪個月退款率最高。學完這章，你就能做出一份基本的月報。
+:::
+
+## 彙總函數：把很多列變成一個數字
+
+前兩章的查詢，結果的列數和原始資料差不多。**彙總函數**（aggregate function）則是把很多列「壓」成一個數字：
+
+| 函數 | 算什麼 |
+|---|---|
+| `COUNT(*)` | 有幾列 |
+| `COUNT(欄位)` | 這個欄位**不是 NULL** 的有幾列 |
+| `COUNT(DISTINCT 欄位)` | 這個欄位有幾種不同的值 |
+| `SUM(欄位)` | 加總 |
+| `AVG(欄位)` | 平均 |
+| `MIN(欄位)`、`MAX(欄位)` | 最小、最大 |
+
+export const q1 = `SELECT
+    COUNT(*)                    AS order_count,      -- 總訂單數
+    COUNT(customer_id)          AS member_orders,    -- 會員下的訂單數
+    COUNT(DISTINCT customer_id) AS member_count,     -- 下過單的會員有幾位
+    SUM(total_amount)           AS total_amount,
+    AVG(total_amount)           AS avg_amount,
+    MIN(order_time)             AS first_order,
+    MAX(order_time)             AS last_order
+FROM orders;`;
+
+<SqlPlayground sql={q1} />
+
+注意前三個數字的差別：
+
+- `COUNT(*)` 是 22,207：所有訂單。
+- `COUNT(customer_id)` 是 11,020：非會員訂單的 `customer_id` 是 NULL，**彙總函數會跳過 NULL**，所以只數到會員訂單。
+- `COUNT(DISTINCT customer_id)` 是 336：這一萬多張會員訂單，是 336 位會員下的。
+
+:::caution[AVG 也會跳過 NULL]
+`AVG(birth_year)` 只會用「有填出生年」的會員來算平均，沒填的 38 位不會被當成 0。這通常是你要的，但要知道分母是 362 人而不是 400 人。反過來，如果你**希望**把 NULL 當成 0，要寫 `AVG(COALESCE(欄位, 0))`。
+:::
+
+## GROUP BY：分組計算
+
+只算一個總數用處不大，報表通常要「每間店」、「每個月」、「每種通路」各算一次。這就是 `GROUP BY`：
+
+export const q2 = `SELECT
+    channel,
+    COUNT(*)          AS order_count,
+    SUM(total_amount) AS total_amount
+FROM orders
+GROUP BY channel
+ORDER BY order_count DESC;`;
+
+<SqlPlayground sql={q2} />
+
+`GROUP BY channel` 會把訂單依通路分成三堆，每一堆各算一次 `COUNT` 和 `SUM`，所以結果是三列。
+
+**最重要的規則：** 用了 `GROUP BY` 之後，`SELECT` 裡的每個欄位，要嘛出現在 `GROUP BY` 裡，要嘛包在彙總函數裡。
+
+export const q3 = `-- ❌ order_id 沒有分組、也沒有彙總，資料庫不知道一堆裡要顯示哪一張的 order_id
+SELECT channel, order_id, COUNT(*)
+FROM orders
+GROUP BY channel;`;
+
+<SqlPlayground sql={q3} />
+
+### 依多個欄位分組
+
+`GROUP BY` 放兩個欄位，就是依「這兩個欄位的組合」分組：
+
+export const q4 = `SELECT
+    store_id,
+    channel,
+    COUNT(*) AS order_count
+FROM orders
+GROUP BY store_id, channel
+ORDER BY store_id, channel;`;
+
+<SqlPlayground sql={q4} />
+
+6 間店 × 3 種通路，所以是 18 列。這時候結果的**每一列代表「一間店的一種通路」**。這個「每一列代表什麼」叫做**顆粒度**（grain），是資料分析最重要的觀念之一，第 6、7 章會一直用到。先養成習慣：寫完一句 `GROUP BY`，就說得出結果的一列是什麼。
+
+### 依時間分組
+
+依月份分組是報表最常見的需求。`date_trunc('month', 時間)` 會把時間「截」到當月 1 號，同一個月的訂單就會變成同一個值：
+
+export const q5 = `SELECT
+    date_trunc('month', order_time) AS month,
+    COUNT(*)                        AS order_count,
+    SUM(total_amount)               AS total_amount
+FROM orders
+WHERE order_time >= '2025-01-01'
+  AND order_time <  '2026-01-01'
+GROUP BY date_trunc('month', order_time)
+ORDER BY month;`;
+
+<SqlPlayground sql={q5} />
+
+:::note[其他資料庫的寫法]
+`date_trunc('month', x)` 在 PostgreSQL 和 Databricks 也能用（Databricks 也可以寫 `date_trunc('MONTH', x)`）。MySQL 沒有這個函數，常用 `DATE_FORMAT(x, '%Y-%m-01')`；SQL Server 2022 之後有 `DATETRUNC(month, x)`。
+:::
+
+:::tip[GROUP BY 可以寫別名或 ALL 嗎？]
+上面的 `GROUP BY` 把 `date_trunc(...)` 整段再寫了一次。DuckDB、Databricks 等資料庫允許寫成 `GROUP BY month`（用別名）或 `GROUP BY ALL`（自動依所有非彙總欄位分組），也有人寫 `GROUP BY 1`（第 1 個欄位）。這些寫法都很方便，但不是每個資料庫都支援，`GROUP BY 1` 在欄位順序改動時也容易出錯。本站範例會寫完整，你工作時照團隊的習慣就好。
+:::
+
+## HAVING：篩選分組後的結果
+
+`WHERE` 篩選的是**原始的列**，`HAVING` 篩選的是**分組後的組**。回想第 1 章的執行順序：`WHERE` 在 `GROUP BY` 之前，`HAVING` 在之後。
+
+需求：「2025 年下單超過 30 次的會員有哪些？」次數要分組後才算得出來，所以只能用 `HAVING`：
+
+export const q6 = `SELECT
+    customer_id,
+    COUNT(*) AS order_count
+FROM orders
+WHERE customer_id IS NOT NULL          -- 分組前：只要會員訂單
+  AND order_time >= '2025-01-01'
+  AND order_time <  '2026-01-01'
+GROUP BY customer_id
+HAVING COUNT(*) > 30                   -- 分組後：只要次數超過 30 的
+ORDER BY order_count DESC;`;
+
+<SqlPlayground sql={q6} />
+
+把 `HAVING COUNT(*) > 30` 改成 `WHERE COUNT(*) > 30` 試試看，會得到錯誤，因為執行 `WHERE` 的時候還沒分組，根本還沒有「次數」。
+
+:::tip[能用 WHERE 就不要用 HAVING]
+「只看會員訂單」這種不需要彙總就能判斷的條件，放在 `WHERE` 比放在 `HAVING` 好：先篩掉不要的資料再分組，資料庫要處理的量比較少，意思也比較清楚。
+:::
+
+## CASE WHEN：依條件產生新的值
+
+`CASE WHEN` 是 SQL 裡的「如果……就……」，從上往下檢查，第一個成立的條件就回傳它的值：
+
+export const q7 = `SELECT
+    product_name,
+    price,
+    CASE
+        WHEN price >= 150 THEN '高價'
+        WHEN price >= 100 THEN '中價'
+        ELSE '平價'
+    END AS price_tier
+FROM products
+ORDER BY price DESC;`;
+
+<SqlPlayground sql={q7} />
+
+幾個重點：
+
+- 條件是**從上往下**判斷的，價格 160 同時符合 `>= 150` 和 `>= 100`，但會停在第一個，所以是「高價」。
+- 沒有寫 `ELSE` 時，都不符合的會得到 NULL。建議永遠寫 `ELSE`，讓意外的值現形。
+- `CASE` 最後一定要寫 `END`。
+
+`CASE WHEN` 產生的欄位也能拿來分組：
+
+export const q8 = `SELECT
+    CASE
+        WHEN total_amount >= 500 THEN '500 以上'
+        WHEN total_amount >= 200 THEN '200–499'
+        ELSE '200 以下'
+    END AS amount_range,
+    COUNT(*) AS order_count
+FROM orders
+GROUP BY amount_range
+ORDER BY order_count DESC;`;
+
+<SqlPlayground sql={q8} />
+
+## 條件彙總：一句 SQL 做出交叉表
+
+把 `CASE WHEN` 放進彙總函數裡，就能在同一列算出好幾個不同條件的數字。這是寫報表最常用的技巧，我實習時做的報表大多是這個寫法：
+
+export const q9 = `SELECT
+    store_id,
+    COUNT(*)                                                       AS all_orders,
+    SUM(CASE WHEN channel = 'dine_in'  THEN 1 ELSE 0 END)          AS dine_in,
+    SUM(CASE WHEN channel = 'takeaway' THEN 1 ELSE 0 END)          AS takeaway,
+    SUM(CASE WHEN channel = 'delivery' THEN 1 ELSE 0 END)          AS delivery,
+    SUM(CASE WHEN status = 'completed' THEN total_amount ELSE 0 END) AS revenue
+FROM orders
+WHERE order_time >= '2025-01-01'
+  AND order_time <  '2026-01-01'
+GROUP BY store_id
+ORDER BY store_id;`;
+
+<SqlPlayground sql={q9} />
+
+原理很簡單：符合條件的列算 1（或算金額），不符合的算 0，加起來就是符合條件的數量（或金額）。
+
+:::note[更簡潔的寫法：FILTER]
+DuckDB、PostgreSQL 和 Databricks 支援 `COUNT(*) FILTER (WHERE channel = 'delivery')`，意思一樣但比較好讀。`CASE WHEN` 的寫法則是每個資料庫都能用。
+:::
+
+## 算比率：小心整數除法
+
+退款率 = 退款單數 ÷ 總單數。用條件彙總來算：
+
+export const q10 = `SELECT
+    month(order_time)                                           AS month,
+    COUNT(*)                                                    AS order_count,
+    SUM(CASE WHEN status = 'refunded' THEN 1 ELSE 0 END)        AS refunded,
+    ROUND(100.0 * SUM(CASE WHEN status = 'refunded' THEN 1 ELSE 0 END) / COUNT(*), 1)
+                                                                AS refund_rate_pct
+FROM orders
+WHERE order_time >= '2025-01-01'
+  AND order_time <  '2026-01-01'
+GROUP BY month(order_time)
+ORDER BY month;`;
+
+<SqlPlayground sql={q10} />
+
+為什麼要寫 `100.0 *` 而不是 `100 *`？在 PostgreSQL、SQL Server 這些資料庫，**整數除以整數的結果還是整數**，`30 / 796` 會直接得到 0。DuckDB 和 Databricks 的 `/` 會回傳小數，所以不會踩到，但寫成 `100.0 *` 或 `CAST(... AS DOUBLE)` 到哪裡都安全。`ROUND(數字, 1)` 是四捨五入到小數第 1 位。
+
+:::caution[平均的平均，通常是錯的]
+「客單價」= 營收 ÷ 訂單數。如果你手上已經有「每間店的客單價」，想算「全公司的客單價」，**不能直接把 6 個客單價平均**，因為每間店的訂單數不一樣多。要回到總營收 ÷ 總訂單數，也就是 `SUM(營收) / SUM(訂單數)`。
+
+我實習時也被提醒過同樣的事：平均入金金額要算 `SUM(金額) / SUM(筆數)`，而不是對每一列的平均再取 `AVG`。第 6 章會用天級表再示範一次。
+:::
+
+## NULL 也會自成一組
+
+`GROUP BY` 遇到 NULL，會把所有 NULL 分到同一組：
+
+export const q11 = `SELECT
+    gender,
+    COUNT(*) AS member_count
+FROM customers
+GROUP BY gender
+ORDER BY member_count DESC;`;
+
+<SqlPlayground sql={q11} />
+
+報表上出現一列 NULL 不太好看，可以用 `COALESCE(gender, '未填')` 換成看得懂的文字，但不要直接用 `WHERE gender IS NOT NULL` 把它們丟掉，除非需求真的說不要。人數少了 22 個，總數就對不起來了。
+
+## 練習題
+
+export const ex1 = `SELECT payment_method, COUNT(*) AS order_count
+FROM orders
+GROUP BY payment_method
+ORDER BY order_count DESC;`;
+
+<SqlPlayground id="sql-ch3-ex1" ordered solution={ex1}>
+**第 1 題**　每種付款方式（`payment_method`）各有幾張訂單？依訂單數**由多到少**排列。
+</SqlPlayground>
+
+export const ex2 = `SELECT
+    store_id,
+    SUM(total_amount)          AS revenue,
+    ROUND(AVG(total_amount))   AS avg_order_value
+FROM orders
+WHERE status = 'completed'
+  AND order_time >= '2025-01-01'
+  AND order_time <  '2026-01-01'
+GROUP BY store_id;`;
+
+<SqlPlayground id="sql-ch3-ex2" solution={ex2}>
+**第 2 題**　2025 年每間門市（`store_id`）**已完成**訂單的營收（`total_amount` 加總）和客單價（平均每張訂單金額，**四捨五入到整數**）。
+</SqlPlayground>
+
+export const ex3 = `SELECT
+    category,
+    COUNT(*)           AS product_count,
+    ROUND(AVG(price), 1) AS avg_price
+FROM products
+GROUP BY category
+HAVING AVG(price) > 110;`;
+
+<SqlPlayground id="sql-ch3-ex3" solution={ex3}>
+**第 3 題**　每個商品類別有幾個商品、平均售價多少（**四捨五入到小數第 1 位**）？只列出平均售價**超過 110 元**的類別。
+</SqlPlayground>
+
+export const ex4 = `SELECT COUNT(*) AS member_count
+FROM (
+    SELECT customer_id
+    FROM orders
+    WHERE customer_id IS NOT NULL
+      AND order_time >= '2025-01-01'
+      AND order_time <  '2026-01-01'
+    GROUP BY customer_id
+    HAVING COUNT(*) >= 40
+);`;
+
+<SqlPlayground id="sql-ch3-ex4" solution={ex4}>
+**第 4 題**　2025 年下單 **40 次以上**（含 40）的會員有**幾位**？答案只要一個數字。
+
+提示：先用 `GROUP BY` 和 `HAVING` 找出這些會員，再把整句包在 `SELECT COUNT(*) FROM ( ... )` 裡面數有幾列。這種「查詢裡面包查詢」叫子查詢，下一章會正式介紹。
+</SqlPlayground>
+
+export const ex5 = `SELECT
+    store_id,
+    SUM(CASE WHEN payment_method = 'cash'        THEN 1 ELSE 0 END) AS cash,
+    SUM(CASE WHEN payment_method = 'credit_card' THEN 1 ELSE 0 END) AS credit_card,
+    SUM(CASE WHEN payment_method = 'mobile_pay'  THEN 1 ELSE 0 END) AS mobile_pay
+FROM orders
+WHERE order_time >= '2025-12-01'
+  AND order_time <  '2026-01-01'
+GROUP BY store_id
+ORDER BY store_id;`;
+
+<SqlPlayground id="sql-ch3-ex5" ordered solution={ex5}>
+**第 5 題**　做一張 2025 年 12 月的交叉表：每間門市一列，欄位依序是 `store_id`、現金（`cash`）筆數、信用卡（`credit_card`）筆數、行動支付（`mobile_pay`）筆數，依 `store_id` 排序。
+</SqlPlayground>
+
+<Checklist
+	id="sql-ch3"
+	items={[
+		'說得出 <code>COUNT(*)</code>、<code>COUNT(欄位)</code>、<code>COUNT(DISTINCT 欄位)</code> 的差別',
+		'寫完 <code>GROUP BY</code> 能說出「結果的一列代表什麼」',
+		'知道什麼條件放 <code>WHERE</code>、什麼條件放 <code>HAVING</code>',
+		'5 題練習題都答對',
+	]}
+/>
+
+<Quiz
+	id="sql-ch3"
+	questions={[
+		{
+			q: 'orders 有 22,207 列，其中 11,187 列的 customer_id 是 NULL。COUNT(customer_id) 會得到多少？',
+			options: ['22,207', '11,020', '11,187', '336'],
+			answer: 1,
+			explain: 'COUNT(欄位) 只數不是 NULL 的列：22,207 − 11,187 = 11,020。336 是 COUNT(DISTINCT customer_id)。',
+		},
+		{
+			q: '想找出「訂單數超過 100 張的門市」，條件應該寫在哪裡？',
+			options: ['WHERE COUNT(*) > 100', 'HAVING COUNT(*) > 100', 'ORDER BY COUNT(*) > 100', 'SELECT 裡'],
+			answer: 1,
+			explain: '訂單數要分組後才算得出來，所以要用 HAVING。WHERE 在分組之前執行，不能使用彙總函數。',
+		},
+		{
+			q: 'A 店 100 張訂單、客單價 200；B 店 300 張訂單、客單價 300。兩店合計的客單價是多少？',
+			options: ['250', '275', '300', '算不出來'],
+			answer: 1,
+			explain: '總營收 = 100×200 + 300×300 = 110,000，總訂單 400 張，110,000 ÷ 400 = 275。直接把 200 和 300 平均得到 250 是錯的。',
+		},
+		{
+			q: "CASE WHEN price >= 100 THEN '中價' WHEN price >= 150 THEN '高價' ELSE '平價' END，價格 160 會得到什麼？",
+			options: ['高價', '中價', '平價', 'NULL'],
+			answer: 1,
+			explain: 'CASE 由上往下判斷，第一個成立就停。160 先符合 >= 100，所以是「中價」。條件要從最嚴格的寫起。',
+		},
+	]}
+/>

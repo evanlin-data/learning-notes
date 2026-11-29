@@ -1,0 +1,446 @@
+---
+title: 延伸：在 Databricks 上練習
+description: 把島嶼咖啡的資料搬到 Databricks Free Edition，親手試試網頁上跑不了的功能：三層命名、Delta Lake 的版本紀錄與時光回溯、MERGE、JSON 冒號語法和 QUALIFY。
+---
+
+import Checklist from '../../../components/Checklist.astro';
+import Quiz from '../../../components/Quiz.astro';
+
+**延伸**，約 2 小時。建議先讀完[第 6 章](../warehouse/)和[第 9 章](../ddl-dml/)。
+
+:::note[這一頁要做什麼]
+前 12 章都在網頁內建的 DuckDB 上練習，大部分語法到 Databricks 都能直接用。但有些功能只有 Databricks 才有，例如 Delta Lake 的**版本紀錄**和**時光回溯**。這一頁帶你把同一套練習資料搬到 Databricks 的免費版，實際操作一次。很多公司的資料平台都是 Databricks，先摸熟會很有幫助，我實習時用的就是它。
+:::
+
+這一頁的 SQL 要在 **Databricks** 上執行，不能在本站的網頁執行框裡跑，所以都用一般的程式碼區塊呈現。每個練習都附上預期結果，讓你對照自己有沒有做對。
+
+:::tip[一個程式碼區塊放一個格子]
+練習可以在 SQL 編輯器或 Notebook 裡做。用 Notebook 時，**一個格子只會顯示最後一句 SQL 的結果**，所以這一頁每個程式碼區塊請各放一個格子，才看得到每一步的結果。
+:::
+
+## 第 1 步：註冊 Databricks Free Edition
+
+**Databricks Free Edition** 是 Databricks 官方提供的免費版本，給學生、自學者和想試試看的人使用，不用綁信用卡。2025 年它取代了舊的 Community Edition。
+
+1. 到 [Databricks Free Edition 說明頁](https://docs.databricks.com/aws/en/getting-started/free-edition)，點進註冊頁面。
+2. 選一種註冊方式（例如用 Google 帳號）。
+3. 註冊完成後，Databricks 會自動幫你建好一個 workspace，裡面已經有可以直接用的運算資源（serverless），不用自己開機器。
+
+:::caution[免費版的限制]
+Free Edition 有使用額度，用超過的話當天剩下的時間（甚至當月）運算資源會被暫停，但資料不會被刪除。另外它不能用於商業用途，帳號長時間沒有使用也可能會被刪除。拿來學習和練習完全足夠，但不要把重要的東西只放在這裡。詳細限制請看官方的 [Free Edition 限制說明](https://docs.databricks.com/aws/en/getting-started/free-edition-limitations)。
+:::
+
+## 第 2 步：建立 Volume 並上傳資料
+
+Databricks 用 **Unity Catalog** 管理資料，就是第 6 章講的三層命名：`catalog.schema.table`。Free Edition 的 workspace 預設有一個叫 `workspace` 的 catalog，裡面有一個 `default` schema。
+
+檔案（例如 CSV）要放在 **Volume** 裡。Volume 可以想成 Unity Catalog 裡的一個資料夾，專門放還沒變成資料表的檔案。
+
+**1. 建立 Volume。** 左側選單點 **SQL Editor**（SQL 編輯器），貼上這一行，按執行：
+
+```sql
+CREATE VOLUME IF NOT EXISTS workspace.default.cafe_raw;
+```
+
+:::tip[catalog 不叫 workspace？]
+左側選單點 **Catalog**，看看最上層的名字是什麼。如果不是 `workspace`，把這一頁所有 SQL 裡的 `workspace` 換成你的 catalog 名稱就好。
+:::
+
+**2. 下載練習資料。** 到[練習資料集](../dataset/)那一頁，把 9 張表的 CSV 都下載下來（點開每張表，最下面有下載連結）。**檔名不要改**，等一下的腳本是照檔名讀的。
+
+**3. 上傳到 Volume。** 左側選單點 **Catalog** → 展開 `workspace` → `default` → 點 `cafe_raw` 這個 Volume → 右上角 **Upload to this volume**，把 9 個 CSV 一次拖進去。
+
+## 第 3 步：一鍵建立所有資料表
+
+下載建表腳本：**[databricks-setup.sql](../../data/cafe/databricks-setup.sql)**
+
+用文字編輯器打開，全部複製，貼到 SQL 編輯器，按 **Run all**（全部執行）。腳本會：
+
+1. 建立 `bronze`、`silver`、`gold`、`sandbox` 四個 schema，和本站網頁上的資料庫一模一樣。
+2. 用 `read_files` 把每個 CSV 讀成一張 Delta 資料表，欄位型別都明確指定。
+3. 最後列出每張表的筆數，和預期的數字放在一起對照。
+
+腳本裡每張表長這樣：
+
+```sql
+CREATE OR REPLACE TABLE silver.orders AS
+SELECT * FROM read_files(
+  '/Volumes/workspace/default/cafe_raw/silver.orders.csv',
+  format    => 'csv',
+  header    => true,
+  escape    => '"',
+  nullValue => '\\N',
+  schema    => 'order_id INT, customer_id INT, store_id INT, order_time TIMESTAMP, ...'
+);
+```
+
+兩個參數值得一提，都是讀 CSV 時常見的坑：
+
+- **`escape => '"'`**：CSV 裡如果文字本身有雙引號（例如 App 事件的 JSON），標準寫法是用兩個雙引號 `""` 表示。Spark 讀 CSV 預設的跳脫字元是反斜線，不改的話 JSON 欄位會被讀壞。
+- **`nullValue => '\\N'`**：Spark 預設會把空字串也當成 NULL。第 8 章的 `member_no` 欄位刻意同時有 NULL 和空字串 `''`，指定一個不會出現的值當 NULL 的記號，兩者才分得開。SQL 字串裡的反斜線要寫兩次，所以是 `'\\N'`。
+
+**預期結果**：最後一個查詢的 9 列裡，`row_count` 都要等於 `expected`。
+
+| table_name | row_count |
+|---|---|
+| silver.stores | 6 |
+| silver.products | 20 |
+| silver.customers | 400 |
+| silver.orders | 22207 |
+| silver.order_items | 40275 |
+| gold.dws_store_sales_daily | 3839 |
+| gold.member_snapshot_monthly | 5409 |
+| bronze.pos_orders_raw | 3307 |
+| bronze.app_events_raw | 1500 |
+
+## 練習 1：三層命名與探索新表
+
+在 Databricks 上，習慣寫**完整的三層名字**，才不會查到別的 catalog 裡同名的表：
+
+```sql
+SELECT store_id, store_name, city
+FROM workspace.silver.stores;
+```
+
+第 6 章介紹過探索新表的流程，在 Databricks 上實際做一次：
+
+```sql
+SHOW SCHEMAS IN workspace;         -- 這個 catalog 有哪些 schema
+```
+
+```sql
+SHOW TABLES IN workspace.silver;   -- 這個 schema 有哪些表
+```
+
+```sql
+DESCRIBE TABLE EXTENDED workspace.silver.orders;   -- 欄位、型別，往下捲還有表的格式、位置、擁有者
+```
+
+**預期結果**：`SHOW TABLES IN workspace.silver` 列出 5 張表。`DESCRIBE TABLE EXTENDED` 的下半部會看到 `Provider` 是 `delta`，代表這是一張 Delta Lake 資料表。
+
+左側選單的 **Catalog** 也可以點進每張表，看欄位、範例資料，以及下一個練習會用到的 **History**（歷史紀錄）。
+
+## 練習 2：版本紀錄、時光回溯和還原
+
+這是 Delta Lake 最實用的功能：**每次修改都會留下一個版本**，可以查舊版本、甚至還原。
+
+先在 `sandbox` 複製一份商品表，然後做兩次修改，其中第二次是「手滑刪錯」：
+
+```sql
+-- 建立練習用的表
+CREATE OR REPLACE TABLE workspace.sandbox.products AS
+SELECT * FROM workspace.silver.products;
+
+-- 修改 1：茶飲漲價 10 元
+UPDATE workspace.sandbox.products
+SET price = price + 10
+WHERE category = 'tea';
+
+-- 修改 2：糟糕，把輕食整類刪掉了
+DELETE FROM workspace.sandbox.products
+WHERE category = 'food';
+
+SELECT COUNT(*) AS products_now FROM workspace.sandbox.products;
+```
+
+**預期結果**：`products_now` 是 16（原本 20 個商品，輕食有 4 個被刪了）。
+
+查這張表的修改紀錄：
+
+```sql
+DESCRIBE HISTORY workspace.sandbox.products;
+```
+
+**預期結果**：至少 3 列，每一列有一個 `version` 編號，`operation` 欄位由下往上是 `CREATE OR REPLACE TABLE AS SELECT`（version 0）、`UPDATE`（version 1）、`DELETE`（version 2）。**記下 `UPDATE` 那一列的 version 編號和 timestamp**，等一下會用到。
+
+你很可能還會看到一列自己沒執行過的 `OPTIMIZE`。這是 Databricks 自動幫你把小檔案整理成大檔案（不會改變資料內容），每次整理也會記成一個版本。這也說明了為什麼**版本編號要從歷史紀錄裡查，不能自己用猜的**。如果你把建表的 SQL 執行了不只一次，版本也會更多。
+
+用 `VERSION AS OF` 查「刪除之前」的樣子：
+
+```sql
+-- 把 1 換成你的 UPDATE 版本編號
+SELECT COUNT(*) AS products_before_delete
+FROM workspace.sandbox.products VERSION AS OF 1;
+```
+
+```sql
+-- 看看建表當時（漲價前）的茶飲價格
+SELECT product_name, price
+FROM workspace.sandbox.products VERSION AS OF 0
+WHERE category = 'tea'
+ORDER BY product_id;
+```
+
+**預期結果**：`products_before_delete` 是 20。漲價前的茶飲價格：紅茶拿鐵 100、抹茶拿鐵 130、伯爵紅茶 90、蜂蜜檸檬 95。
+
+最後把表還原到刪除之前：
+
+```sql
+RESTORE TABLE workspace.sandbox.products TO VERSION AS OF 1;   -- 換成你的 UPDATE 版本編號
+
+SELECT COUNT(*) AS products_after_restore FROM workspace.sandbox.products;
+```
+
+```sql
+DESCRIBE HISTORY workspace.sandbox.products;
+```
+
+**預期結果**：`products_after_restore` 回到 20，而且茶飲是漲價後的價格。`DESCRIBE HISTORY` 最上面多了一列 `RESTORE`：還原本身也是一個新版本，所以歷史紀錄不會被抹掉。
+
+:::caution[時光回溯不是無限的]
+舊版本的資料檔會依保留設定被清掉（例如執行 `VACUUM` 之後）。Databricks 預設建議只回溯最近 7 天內的版本。在公司裡發現資料被改錯，要盡快處理，不要等。
+:::
+
+也可以用**時間**指定版本，實務上更常用，例如「這張表今天早上 9 點的樣子」。從 `DESCRIBE HISTORY` 的 `timestamp` 欄位複製 `UPDATE` 那一列的時間，貼進引號裡：
+
+```sql
+-- 把引號裡換成你的 UPDATE 那一列的 timestamp
+SELECT COUNT(*) AS products_at_that_time
+FROM workspace.sandbox.products TIMESTAMP AS OF '2026-11-29T14:14:45Z';
+```
+
+**預期結果**：20，和 `VERSION AS OF` 查到的一樣。指定的時間會對應到「那個時間點當下最新的版本」。
+
+如果你填的時間比這張表建立的時間還早，會得到 `DELTA_TIMESTAMP_EARLIER_THAN_COMMIT_RETENTION` 錯誤，訊息裡會告訴你最早可以查到哪個時間。表不存在之前，當然沒有「當時的樣子」可以查。
+
+## 練習 3：MERGE 增量更新
+
+第 9 章在本站用標準語法練過 MERGE。Databricks 多了兩個方便的寫法：`UPDATE SET *` 和 `INSERT *`，代表「全部欄位都照來源表」，欄位很多時特別省事。
+
+```sql
+-- 「昨天」的狀態：每日營收只算到 12/29
+CREATE OR REPLACE TABLE workspace.sandbox.daily_sales AS
+SELECT
+    CAST(order_time AS DATE) AS sale_date,
+    store_id,
+    COUNT(*)                 AS order_count,
+    SUM(total_amount)        AS revenue
+FROM workspace.silver.orders
+WHERE status = 'completed'
+  AND order_time < '2025-12-30'
+GROUP BY ALL;
+
+SELECT COUNT(*) AS rows_before FROM workspace.sandbox.daily_sales;
+```
+
+**預期結果**：`rows_before` 是 3827。
+
+```sql
+-- 今天：重算最近 3 天（12/29–12/31），MERGE 回去
+MERGE INTO workspace.sandbox.daily_sales AS t
+USING (
+    SELECT
+        CAST(order_time AS DATE) AS sale_date,
+        store_id,
+        COUNT(*)                 AS order_count,
+        SUM(total_amount)        AS revenue
+    FROM workspace.silver.orders
+    WHERE status = 'completed'
+      AND order_time >= '2025-12-29'
+    GROUP BY ALL
+) AS s
+ON t.sale_date = s.sale_date AND t.store_id = s.store_id
+WHEN MATCHED THEN UPDATE SET *
+WHEN NOT MATCHED THEN INSERT *;
+```
+
+**預期結果**：Databricks 執行 MERGE 後會回報影響的列數：`num_affected_rows` 18、`num_updated_rows` 6（12/29 的 6 間店）、`num_inserted_rows` 12（12/30、12/31 各 6 間店）。之後表裡共有 3839 列，和 `gold.dws_store_sales_daily` 一樣。
+
+再執行一次同樣的 MERGE 試試看：`num_inserted_rows` 會變成 0，總列數還是 3839。這就是第 9 章說的**冪等**，重跑不會讓資料變兩倍。
+
+`GROUP BY ALL` 也是 Databricks 支援的寫法，會自動依所有不是彙總函數的欄位分組。
+
+## 練習 4：JSON 冒號語法與 explode
+
+第 8 章在本站用 `->>` 解析 JSON。Databricks 有自己更簡潔的**冒號語法**：
+
+```sql
+SELECT
+    event_id,
+    payload:event             AS event,
+    payload:device            AS device,
+    payload:customer_id::INT  AS customer_id     -- :: 是轉型的簡寫
+FROM workspace.bronze.app_events_raw
+LIMIT 10;
+```
+
+冒號取出來的值都是**文字**，要當數字用就加 `::INT` 轉型。
+
+把 `items` 清單炸開，看看炸開後長什麼樣子：
+
+```sql
+SELECT
+    e.event_id,
+    item.product_id,
+    item.qty
+FROM workspace.bronze.app_events_raw AS e
+LATERAL VIEW explode(
+    from_json(e.payload:items, 'ARRAY<STRUCT<product_id: INT, qty: INT>>')
+) AS item
+WHERE e.event_id = 'e001409';
+```
+
+- `payload:items` 取出清單（還是 JSON 文字）。
+- `from_json(文字, '型別')` 照指定的結構解析成真正的陣列。
+- `LATERAL VIEW explode(...) AS item`：陣列裡有幾個元素就變成幾列，每個元素叫 `item`，用 `item.qty` 取欄位。
+
+**預期結果**：2 列，同一個 `event_id`，`product_id` 分別是 5 和 17（手沖單品、雞肉凱薩沙拉），`qty` 都是 1。
+
+接著要接上商品名稱，找出最常被加入購物車的商品。**注意：`LATERAL VIEW` 後面不能再接 `JOIN`。** Spark SQL 規定 `LATERAL VIEW` 要放在 `FROM` 子句的最後面，寫成 `FROM e LATERAL VIEW ... JOIN p` 會得到 `PARSE_SYNTAX_ERROR`（at or near 'JOIN'）。做法是先在 CTE 裡炸開，再拿炸開的結果去 JOIN：
+
+```sql
+WITH cart_items AS (                -- 步驟 1：只做炸開
+    SELECT explode(
+        from_json(payload:items, 'ARRAY<STRUCT<product_id: INT, qty: INT>>')
+    ) AS item
+    FROM workspace.bronze.app_events_raw
+    WHERE payload:event = 'add_to_cart'
+)
+SELECT                              -- 步驟 2：再 JOIN 商品名稱、彙總
+    p.product_name,
+    SUM(ci.item.qty) AS qty
+FROM cart_items AS ci
+JOIN workspace.silver.products AS p
+  ON p.product_id = ci.item.product_id
+GROUP BY p.product_name
+ORDER BY qty DESC, p.product_name   -- 同分時依名稱排，結果才固定
+LIMIT 5;
+```
+
+`explode` 也可以像這樣直接寫在 `SELECT` 裡，效果一樣。這又是第 5 章「用 CTE 一步一步拆」的好例子：炸開和 JOIN 分開寫，不只避開語法限制，也比較好檢查。
+
+**預期結果**：布朗尼 44、美式咖啡 42、伯爵紅茶 41、可頌 39、冰滴咖啡 35。
+
+:::caution[第 5 名有 4 個商品同分]
+冰滴咖啡、拿鐵、紅茶拿鐵、蜂蜜檸檬都是 35。如果 `ORDER BY` 只寫 `qty DESC`，第 5 名是誰不固定，每次執行或換一個資料庫，結果都可能不一樣（第 2 章提過）。加上 `p.product_name` 當第二個排序條件，結果就固定了。我在 Databricks 上測試時，只寫 `qty DESC` 那次的第 5 名就出現了蜂蜜檸檬。
+:::
+
+## 練習 5：QUALIFY 去重
+
+第 5、8 章的「每個 key 只留一筆」，在 Databricks 可以直接用 `QUALIFY`：
+
+```sql
+SELECT COUNT(*) AS orders_after_dedup
+FROM (
+    SELECT *
+    FROM workspace.bronze.pos_orders_raw
+    QUALIFY ROW_NUMBER() OVER (PARTITION BY order_no ORDER BY ingested_at) = 1
+);
+```
+
+**預期結果**：3194，和第 8 章一樣。
+
+順便確認空字串和 NULL 有沒有被正確讀進來：
+
+```sql
+SELECT
+    COUNT(*) FILTER (WHERE member_no IS NULL) AS null_count,
+    COUNT(*) FILTER (WHERE member_no = '')    AS empty_count
+FROM workspace.bronze.pos_orders_raw;
+```
+
+**預期結果**：`null_count` 1167、`empty_count` 491。如果 `empty_count` 是 0，代表建表時沒有加 `nullValue` 那個參數。
+
+## 練習 6：用 Notebook 和暫存檢視表拆步驟
+
+實務上，複雜的取數常常在 **Notebook** 裡完成：一格一格執行，每一步的結果存成**暫存檢視表**（TEMP VIEW），後面的格子接著用。我實習時幾乎每個需求都是這樣做的。
+
+左側選單 **New** → **Notebook**，右上角把語言選成 **SQL**，在三個格子分別貼上：
+
+```sql
+-- 格子 1：2025 Q4 新會員
+CREATE OR REPLACE TEMP VIEW new_members AS
+SELECT customer_id, city, signup_date
+FROM workspace.silver.customers
+WHERE signup_date >= '2025-10-01'
+  AND signup_date <  '2026-01-01';
+```
+
+```sql
+-- 格子 2：每位新會員的第一張已完成訂單
+CREATE OR REPLACE TEMP VIEW first_orders AS
+SELECT o.customer_id, o.order_time, o.total_amount
+FROM workspace.silver.orders AS o
+JOIN new_members AS nm ON nm.customer_id = o.customer_id
+WHERE o.status = 'completed'
+QUALIFY ROW_NUMBER() OVER (PARTITION BY o.customer_id ORDER BY o.order_time, o.order_id) = 1;
+```
+
+```sql
+-- 格子 3：各城市新會員與 30 天內首購
+SELECT
+    nm.city,
+    COUNT(*) AS new_members,
+    COUNT_IF(fo.order_time < nm.signup_date + INTERVAL 30 DAYS) AS converted_30d
+FROM new_members AS nm
+LEFT JOIN first_orders AS fo ON fo.customer_id = nm.customer_id
+GROUP BY nm.city
+ORDER BY new_members DESC;
+```
+
+**預期結果**：和第 7 章的完整演練一致：台北市 21 人中 9 人首購、高雄市 10 人中 7 人、新北市 8 人中 5 人、台中市 7 人中 1 人、台南市 7 人中 4 人。
+
+- 每一格執行完都可以單獨 `SELECT * FROM new_members` 檢查中間結果，這就是第 5 章說的「一步一步除錯」。
+- TEMP VIEW 只存在這個 Notebook 的工作階段裡，關掉或重新連線就會消失，不會弄亂 catalog。
+- `COUNT_IF(條件)` 是 Databricks 的條件計數，等於 `COUNT(*) FILTER (WHERE 條件)`。
+
+## 本站語法和 Databricks 的對照
+
+前 12 章用到、而 Databricks 寫法不同的地方，整理在一起：
+
+| 用途 | 本站（DuckDB） | Databricks |
+|---|---|---|
+| JSON 取值 | `payload ->> 'event'` | `payload:event` 或 `get_json_object(payload, '$.event')` |
+| JSON 清單炸開 | `json_each(payload -> 'items')` | `LATERAL VIEW explode(from_json(...))` |
+| 日期格式化 | `strftime(t, '%Y-%m')` | `date_format(t, 'yyyy-MM')` |
+| 文字轉時間 | `try_strptime(x, '%Y/%m/%d %H:%M')` | `try_to_timestamp(x, 'yyyy/M/d H:mm')` |
+| 相差幾個月 | `date_diff('month', a, b)` | `datediff(MONTH, a, b)` 或 `months_between(b, a)` |
+| 條件計數 | `COUNT(*) FILTER (WHERE ...)` | 同左，或 `COUNT_IF(...)` |
+| 正規表示式取代 | `regexp_replace(x, 規則, '', 'g')` | `regexp_replace(x, 規則, '')` |
+| MERGE 全部欄位 | 要逐一列出欄位 | `UPDATE SET *`、`INSERT *` |
+| 版本紀錄與時光回溯 | 沒有 | `DESCRIBE HISTORY`、`VERSION AS OF`、`TIMESTAMP AS OF`、`RESTORE` |
+
+其他像 `QUALIFY`、視窗函數、CTE、`date_trunc`、`try_cast`、`GROUP BY ALL`，兩邊的寫法都一樣。
+
+<Checklist
+	id="sql-databricks"
+	title="動手做"
+	items={[
+		'註冊 Databricks Free Edition，建立 Volume 並上傳 9 個 CSV',
+		'執行建表腳本，9 張表的筆數都和預期一樣',
+		'用 <code>DESCRIBE HISTORY</code> 找到誤刪之前的版本，並用 <code>RESTORE</code> 救回資料',
+		'MERGE 執行兩次，確認第二次沒有新增任何列',
+		'用冒號語法和 <code>explode</code> 炸開 JSON，結果和第 8 章一樣',
+		'在 Notebook 裡用 TEMP VIEW 分三格完成新會員分析',
+	]}
+/>
+
+<Quiz
+	id="sql-databricks"
+	questions={[
+		{
+			q: '在 Delta Lake 表上誤刪了資料，最直接的救法是？',
+			options: ['重新上傳 CSV', '用 DESCRIBE HISTORY 找到刪除前的版本，再 RESTORE TABLE ... TO VERSION AS OF', 'ROLLBACK', '沒辦法救'],
+			answer: 1,
+			explain: 'Delta Lake 每次修改都會留下版本。RESTORE 會把表還原成指定版本，而且還原本身也會記成一個新版本。但舊版本有保留期限，要盡快處理。',
+		},
+		{
+			q: "Databricks 的 payload:customer_id 取出來的值是什麼型別？",
+			options: ['INT', 'STRING（文字）', 'JSON 物件', '看資料而定'],
+			answer: 1,
+			explain: '冒號語法取出來的都是文字，要當數字用就加 ::INT 或用 CAST 轉型。',
+		},
+		{
+			q: 'MERGE 的 WHEN MATCHED THEN UPDATE SET * 是什麼意思？',
+			options: ['更新所有的列', '對應到的列，所有欄位都改成來源表的值', '刪除對應到的列', '只更新主鍵'],
+			answer: 1,
+			explain: 'SET * 代表全部欄位都照來源表的同名欄位更新。來源表和目標表的欄位要一致。',
+		},
+		{
+			q: '用 Spark 讀 CSV 時，為什麼要特別指定 nullValue？',
+			options: ['讓讀取變快', 'Spark 預設會把空字串也當成 NULL，指定一個不會出現的記號才分得開', '語法規定', '為了支援中文'],
+			answer: 1,
+			explain: '空字串和 NULL 意思不同（第 8 章）。預設設定下兩者都會變成 NULL，資料就失真了。',
+		},
+	]}
+/>

@@ -1,0 +1,385 @@
+---
+title: 9 建立與修改資料：CREATE、INSERT、UPDATE、MERGE
+description: 建表、新增、修改、刪除資料，以及實務上更新報表表的兩種方式：全量重算和增量更新（MERGE）。附上改資料之前一定要做的安全檢查。
+---
+
+import Quiz from '../../../components/Quiz.astro';
+import Checklist from '../../../components/Checklist.astro';
+import SqlPlayground from '../../../components/SqlPlayground.astro';
+
+**實務**，約 2 小時。
+
+:::note[本章目標]
+前八章都只是「讀」資料。這章學怎麼「寫」：建一張表、放資料進去、修改和刪除，以及怎麼把一個查詢變成每天自動更新的報表表。也會學到改資料之前保護自己的習慣。
+:::
+
+:::tip[這章可以放心亂改]
+網頁上的資料庫有一個空的 `sandbox` schema，這章的範例都在裡面建表。就算你改壞了 `silver` 的資料也沒關係，**重新整理頁面，一切就會恢復原狀**。
+:::
+
+## 資料分析師需要會這些嗎？
+
+查詢（`SELECT`）叫做 **DQL**；建表、改表結構叫 **DDL**（Data Definition Language）；新增、修改、刪除資料叫 **DML**（Data Manipulation Language）。
+
+很多公司的分析師對正式資料只有「讀」的權限，但你還是會用到：
+
+- 在自己的工作區建暫存表，把複雜的查詢拆成好幾步存起來。
+- 把常用的查詢做成 view 或報表表，讓儀表板直接讀。
+- 看懂資料工程師寫的 ETL，知道報表表是怎麼產生的、多久更新一次。
+
+我實習時在 Databricks 的 Notebook 裡，最常用的就是 `CREATE OR REPLACE TEMP VIEW`：把每一步的結果存成暫時的 view，後面的步驟再接著用。
+
+## CREATE TABLE：建一張表
+
+建表要說清楚每一欄的名字、型別，以及資料必須遵守的規則（**限制 constraint**）：
+
+export const q1 = `CREATE OR REPLACE TABLE sandbox.promotions (
+    promo_id    INTEGER PRIMARY KEY,           -- 主鍵：不能重複、不能是 NULL
+    promo_name  VARCHAR NOT NULL,              -- 一定要有值
+    discount    INTEGER CHECK (discount > 0),  -- 必須大於 0
+    start_date  DATE NOT NULL,
+    end_date    DATE,
+    is_active   BOOLEAN DEFAULT true           -- 沒給值就預設 true
+);
+
+SELECT * FROM sandbox.promotions;`;
+
+<SqlPlayground sql={q1} />
+
+空的，因為還沒放資料。常見的限制：
+
+| 限制 | 意思 |
+|---|---|
+| `PRIMARY KEY` | 主鍵：每一列的唯一識別，不能重複、不能是 NULL |
+| `NOT NULL` | 這欄一定要有值 |
+| `UNIQUE` | 不能重複（但可以是 NULL） |
+| `CHECK (條件)` | 值必須符合條件 |
+| `DEFAULT 值` | 新增時沒給值，就用預設值 |
+
+限制是資料品質的第一道防線：寧可在寫入時就報錯，也不要讓錯的資料進到表裡。
+
+:::note[CREATE OR REPLACE 和 IF NOT EXISTS]
+`CREATE TABLE` 遇到同名的表會報錯。`CREATE OR REPLACE TABLE` 會**直接覆蓋**舊的表（裡面的資料會不見）；`CREATE TABLE IF NOT EXISTS` 則是已經有了就什麼都不做。在正式環境用 `OR REPLACE` 前要三思。
+:::
+
+## INSERT：新增資料
+
+export const q2 = `CREATE OR REPLACE TABLE sandbox.promotions (
+    promo_id    INTEGER PRIMARY KEY,
+    promo_name  VARCHAR NOT NULL,
+    discount    INTEGER CHECK (discount > 0),
+    start_date  DATE NOT NULL,
+    end_date    DATE,
+    is_active   BOOLEAN DEFAULT true
+);
+
+-- 一次新增多列；欄位順序寫清楚，沒寫的 is_active 會用預設值
+INSERT INTO sandbox.promotions (promo_id, promo_name, discount, start_date, end_date)
+VALUES
+    (1, '週年慶全品項折 20', 20, '2025-03-15', '2025-03-21'),
+    (2, '夏日冰咖啡折 15',   15, '2025-07-01', '2025-08-31'),
+    (3, '聖誕節甜點折 30',   30, '2025-12-20', '2025-12-25');
+
+SELECT * FROM sandbox.promotions;`;
+
+<SqlPlayground sql={q2} />
+
+現在試試違反限制會怎樣。在上面的編輯器最後加一行，再執行：
+
+```sql
+INSERT INTO sandbox.promotions (promo_id, promo_name, discount, start_date)
+VALUES (1, '重複的編號', 10, '2026-01-01');
+```
+
+會得到主鍵重複的錯誤。把 `discount` 改成 `-10`，則會違反 `CHECK`。
+
+### INSERT ... SELECT：把查詢結果存進表
+
+更常用的是把一句查詢的結果整批放進表裡：
+
+export const q3 = `CREATE OR REPLACE TABLE sandbox.vip_members (
+    customer_id INTEGER PRIMARY KEY,
+    customer_name VARCHAR,
+    spend_2025  INTEGER
+);
+
+INSERT INTO sandbox.vip_members
+SELECT c.customer_id, c.customer_name, SUM(o.total_amount)
+FROM customers AS c
+JOIN orders AS o ON o.customer_id = c.customer_id
+WHERE o.status = 'completed'
+  AND o.order_time >= '2025-01-01' AND o.order_time < '2026-01-01'
+GROUP BY c.customer_id, c.customer_name
+HAVING SUM(o.total_amount) >= 10000;
+
+SELECT * FROM sandbox.vip_members ORDER BY spend_2025 DESC;`;
+
+<SqlPlayground sql={q3} />
+
+如果不需要事先定義欄位，可以用 **CREATE TABLE AS**（簡稱 CTAS）一步完成，表的欄位和型別直接照查詢結果：
+
+```sql
+CREATE OR REPLACE TABLE sandbox.vip_members AS
+SELECT ... ;
+```
+
+## UPDATE 和 DELETE：最危險的兩個指令
+
+`UPDATE` 修改既有的資料，`DELETE` 刪除資料。它們最大的危險是：**忘了寫 WHERE，就會改到（刪掉）整張表。**
+
+### 安全習慣 1：先用 SELECT 確認範圍
+
+改資料之前，先用**同一個 WHERE** 跑一次 `SELECT`，確認會影響哪些列、幾列：
+
+export const q4 = `-- 先複製一份商品表到 sandbox 來練習
+CREATE OR REPLACE TABLE sandbox.products AS SELECT * FROM products;
+
+-- 步驟 1：先 SELECT，確認要改的是哪幾列
+SELECT product_id, product_name, price
+FROM sandbox.products
+WHERE category = 'tea';`;
+
+<SqlPlayground sql={q4} />
+
+確認是 4 個茶飲之後，再把 `SELECT` 換成 `UPDATE`：
+
+export const q5 = `CREATE OR REPLACE TABLE sandbox.products AS SELECT * FROM products;
+
+-- 步驟 2：WHERE 一模一樣，換成 UPDATE（茶飲漲價 5 元）
+UPDATE sandbox.products
+SET price = price + 5
+WHERE category = 'tea';
+
+-- 步驟 3：檢查結果
+SELECT product_name, category, price
+FROM sandbox.products
+ORDER BY category, product_id;`;
+
+<SqlPlayground sql={q5} />
+
+### 安全習慣 2：用交易（transaction），出錯可以反悔
+
+把修改包在 `BEGIN` 和 `COMMIT` 之間：確認沒問題才 `COMMIT`（確定送出），發現不對就 `ROLLBACK`（全部撤銷）：
+
+export const q6 = `CREATE OR REPLACE TABLE sandbox.products AS SELECT * FROM products;
+
+BEGIN;                                -- 開始交易
+DELETE FROM sandbox.products;         -- 糟糕！忘了寫 WHERE，整張表被刪光
+SELECT COUNT(*) AS rows_inside_tx FROM sandbox.products;
+ROLLBACK;                             -- 反悔：撤銷交易裡的所有修改
+
+SELECT COUNT(*) AS rows_after_rollback FROM sandbox.products;`;
+
+<SqlPlayground sql={q6} />
+
+最後的結果是 20 列，資料全部回來了。把 `ROLLBACK` 換成 `COMMIT` 再執行一次，資料就真的沒了。
+
+:::caution[正式環境的資料，刪了可能就回不來]
+有些平台（像 Databricks 的 Delta Lake）有時光回溯，可以救回舊版本；但很多資料庫沒有，或是保留期限很短。改正式資料前：先 `SELECT` 確認範圍、先備份、能用交易就用交易、最好請另一個人看過。
+:::
+
+## VIEW：存起來的查詢
+
+**View**（檢視表）是把一句查詢存起來、取一個名字。它本身不存資料，每次查詢時才去執行裡面的 SQL，所以永遠是最新的：
+
+export const q7 = `CREATE OR REPLACE VIEW sandbox.v_store_daily AS
+SELECT
+    CAST(o.order_time AS DATE) AS sale_date,
+    s.store_name,
+    COUNT(*)                   AS orders,
+    SUM(o.total_amount)        AS revenue
+FROM orders AS o
+JOIN stores AS s ON s.store_id = o.store_id
+WHERE o.status = 'completed'
+GROUP BY CAST(o.order_time AS DATE), s.store_name;
+
+-- 之後就能像表一樣查詢
+SELECT * FROM sandbox.v_store_daily
+WHERE sale_date = '2025-12-25'
+ORDER BY revenue DESC;`;
+
+<SqlPlayground sql={q7} />
+
+| | Table（表） | View（檢視表） | Temp View（暫時檢視表） |
+|---|---|---|---|
+| 存資料嗎？ | 存 | 不存，每次重算 | 不存 |
+| 資料新嗎？ | 寫入時的樣子 | 永遠是最新的 | 永遠是最新的 |
+| 查詢速度 | 快 | 看裡面的 SQL 有多複雜 | 同左 |
+| 存在多久？ | 直到被刪除 | 直到被刪除 | 這次連線（Notebook 工作階段）結束就消失 |
+
+## 全量重算與增量更新
+
+gold 層的報表表（例如 `dws_store_sales_daily`）是怎麼每天更新的？有兩種做法，我實習時整理需求時也常遇到這兩個詞：
+
+- **全量（full refresh）**：每次把整張表砍掉，從頭重算。簡單、不會出錯，但資料量大時很慢。
+- **增量（incremental）**：只處理「上次之後新增或變動」的資料。快，但要處理好「重算時不能重複」的問題。
+
+### 全量：CREATE OR REPLACE TABLE AS
+
+export const q8 = `CREATE OR REPLACE TABLE sandbox.daily_sales AS
+SELECT
+    CAST(order_time AS DATE) AS sale_date,
+    store_id,
+    COUNT(*)                 AS order_count,
+    SUM(total_amount)        AS revenue
+FROM orders
+WHERE status = 'completed'
+  AND order_time < '2025-12-30'          -- 假裝資料只到 12/29
+GROUP BY CAST(order_time AS DATE), store_id;
+
+SELECT MAX(sale_date) AS last_day, COUNT(*) AS rows FROM sandbox.daily_sales;`;
+
+<SqlPlayground sql={q8} />
+
+### 增量：MERGE（有就更新，沒有就新增）
+
+隔天，12/30 和 12/31 的資料進來了。另外，12/29 有一張訂單晚了一天才同步，所以 12/29 的數字也要更新。**MERGE** 可以一次處理「已經存在的就更新、不存在的就新增」：
+
+export const q9 = `-- 先建立「昨天」的狀態（資料到 12/29）
+CREATE OR REPLACE TABLE sandbox.daily_sales AS
+SELECT CAST(order_time AS DATE) AS sale_date, store_id,
+       COUNT(*) AS order_count, SUM(total_amount) AS revenue
+FROM orders
+WHERE status = 'completed' AND order_time < '2025-12-30'
+GROUP BY CAST(order_time AS DATE), store_id;
+
+-- 今天：重算最近 3 天（12/29 ~ 12/31），MERGE 回去
+MERGE INTO sandbox.daily_sales AS t
+USING (
+    SELECT CAST(order_time AS DATE) AS sale_date, store_id,
+           COUNT(*) AS order_count, SUM(total_amount) AS revenue
+    FROM orders
+    WHERE status = 'completed' AND order_time >= '2025-12-29'
+    GROUP BY CAST(order_time AS DATE), store_id
+) AS s
+ON t.sale_date = s.sale_date AND t.store_id = s.store_id      -- 用顆粒度的 key 對應
+WHEN MATCHED THEN
+    UPDATE SET order_count = s.order_count, revenue = s.revenue
+WHEN NOT MATCHED THEN
+    INSERT (sale_date, store_id, order_count, revenue)
+    VALUES (s.sale_date, s.store_id, s.order_count, s.revenue);
+
+SELECT sale_date, COUNT(*) AS stores, SUM(revenue) AS revenue
+FROM sandbox.daily_sales
+WHERE sale_date >= '2025-12-28'
+GROUP BY sale_date
+ORDER BY sale_date;`;
+
+<SqlPlayground sql={q9} />
+
+重點：
+
+- `ON` 的條件要用表的**顆粒度 key**（日期 + 門市）。key 選錯，就會更新到不該更新的列，或新增重複的列。
+- **往回多算幾天**（這裡是 3 天）是常見做法，用來接住延遲到的資料。因為用的是 MERGE，同一天重算好幾次結果也一樣，不會重複，這個特性叫**冪等**（idempotent）。
+- 增量更新最怕「執行兩次，資料變兩倍」。如果用 `INSERT` 而不是 `MERGE`，就要先 `DELETE` 掉那幾天再 `INSERT`。
+
+:::note[Databricks 寫法]
+Delta Lake 的 MERGE 語法相同，還可以用 `UPDATE SET *`、`INSERT *` 表示「全部欄位照來源表」。MERGE 的 SQL 標準語法 DuckDB 從 1.4 版開始支援；PostgreSQL 15 以上也有。
+:::
+
+## 其他常用指令
+
+```sql
+ALTER TABLE sandbox.promotions ADD COLUMN channel VARCHAR;   -- 加欄位
+ALTER TABLE sandbox.promotions RENAME COLUMN discount TO discount_amount;
+DROP TABLE IF EXISTS sandbox.promotions;                     -- 刪除整張表
+TRUNCATE sandbox.daily_sales;                                -- 清空資料，保留表的結構
+```
+
+## 練習題
+
+這幾題的答案會先執行你的 SQL、再執行參考答案，所以請用 `CREATE OR REPLACE` 開頭，最後一句用 `SELECT` 顯示結果。
+
+export const ex1 = `CREATE OR REPLACE TABLE sandbox.monthly_store AS
+SELECT
+    date_trunc('month', order_time) AS month,
+    store_id,
+    SUM(total_amount)               AS revenue
+FROM orders
+WHERE status = 'completed'
+  AND order_time >= '2025-01-01'
+  AND order_time <  '2026-01-01'
+GROUP BY date_trunc('month', order_time), store_id;
+
+SELECT * FROM sandbox.monthly_store;`;
+
+<SqlPlayground id="sql-ch9-ex1" solution={ex1}>
+**第 1 題**　用 CTAS 建立 `sandbox.monthly_store`：2025 年每個月（`date_trunc('month', order_time)`）、每間門市已完成訂單的營收，欄位依序是 `month`、`store_id`、`revenue`。最後 `SELECT *` 顯示整張表。
+</SqlPlayground>
+
+export const ex2 = `CREATE OR REPLACE TABLE sandbox.products AS SELECT * FROM products;
+
+UPDATE sandbox.products
+SET is_active = false
+WHERE category = 'food' AND price >= 150;
+
+SELECT product_name, is_active
+FROM sandbox.products
+WHERE category = 'food';`;
+
+<SqlPlayground id="sql-ch9-ex2" solution={ex2}>
+**第 2 題**　先把 `products` 複製到 `sandbox.products`，然後把**輕食（`food`）類、價格 150 元以上**的商品改成停售（`is_active = false`）。最後列出所有輕食的名稱和 `is_active`。
+</SqlPlayground>
+
+export const ex3 = `CREATE OR REPLACE TABLE sandbox.member_level AS
+SELECT customer_id, member_level
+FROM gold.member_snapshot_monthly
+WHERE snapshot_date = '2025-06-30';
+
+MERGE INTO sandbox.member_level AS t
+USING (
+    SELECT customer_id, member_level
+    FROM gold.member_snapshot_monthly
+    WHERE snapshot_date = '2025-12-31'
+) AS s
+ON t.customer_id = s.customer_id
+WHEN MATCHED THEN UPDATE SET member_level = s.member_level
+WHEN NOT MATCHED THEN INSERT (customer_id, member_level) VALUES (s.customer_id, s.member_level);
+
+SELECT member_level, COUNT(*) AS members
+FROM sandbox.member_level
+GROUP BY member_level;`;
+
+<SqlPlayground id="sql-ch9-ex3" solution={ex3}>
+**第 3 題**　用 6 月底的快照建立 `sandbox.member_level`（欄位：`customer_id`、`member_level`），再用 **MERGE** 把 12 月底的快照更新進去：已經存在的會員更新等級，下半年才加入的會員新增進去。最後顯示各等級的人數。
+</SqlPlayground>
+
+<Checklist
+	id="sql-ch9"
+	items={[
+		'建一張有 <code>PRIMARY KEY</code>、<code>NOT NULL</code>、<code>CHECK</code> 的表，故意違反一次每種限制',
+		'用 <code>BEGIN</code> … <code>ROLLBACK</code> 救回一次「忘了寫 WHERE」的 DELETE',
+		'說得出全量重算和增量更新的差別，以及為什麼增量更新要用 MERGE',
+		'3 題練習題都答對',
+	]}
+/>
+
+<Quiz
+	id="sql-ch9"
+	questions={[
+		{
+			q: '執行 UPDATE 或 DELETE 之前，最重要的安全習慣是？',
+			options: ['先備份整個資料庫', '先用同一個 WHERE 跑一次 SELECT，確認會影響哪些列', '先把 WHERE 拿掉測試', '在半夜執行'],
+			answer: 1,
+			explain: '先 SELECT 能確認範圍和列數。數字和你預期的不一樣，就代表 WHERE 寫錯了。',
+		},
+		{
+			q: 'View 和 Table 最大的差別是？',
+			options: ['View 不能用 WHERE', 'View 不存資料，每次查詢時才執行裡面的 SQL', 'View 比較快', 'View 只能有一個欄位'],
+			answer: 1,
+			explain: 'View 是存起來的查詢，所以永遠是最新的資料，但每次都要重算。Table 存的是寫入當下的結果。',
+		},
+		{
+			q: '增量更新的報表表，排程不小心跑了兩次，用哪種寫法結果還會是對的？',
+			options: ['INSERT INTO ... SELECT', 'MERGE（用顆粒度 key 對應）', 'UPDATE 整張表', '都不會對'],
+			answer: 1,
+			explain: 'MERGE 用 key 對應，已經存在的列只會被更新，不會新增重複的列，重跑幾次結果都一樣（冪等）。單純 INSERT 會讓資料變兩倍。',
+		},
+		{
+			q: '在交易裡執行 DELETE 後發現刪錯了，該怎麼辦？',
+			options: ['COMMIT', 'ROLLBACK', '重新 INSERT', '沒救了'],
+			answer: 1,
+			explain: 'ROLLBACK 會撤銷交易開始之後的所有修改。一旦 COMMIT 就無法用 ROLLBACK 救回。',
+		},
+	]}
+/>

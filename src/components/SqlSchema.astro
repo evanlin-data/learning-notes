@@ -1,0 +1,126 @@
+---
+/**
+ * 列出練習資料集的資料表、欄位和說明（內容來自 public/data/cafe/manifest.json）。
+ * 用法：<SqlSchema />，或只列某一層：<SqlSchema schema="silver" />
+ */
+import manifest from '../../public/data/cafe/manifest.json';
+
+interface Props {
+	schema?: string;
+}
+const { schema } = Astro.props;
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const tables = manifest.tables.filter((t) => !schema || t.schema === schema);
+---
+
+<div class="schema not-content">
+	{
+		tables.map((t) => (
+			<details>
+				<summary>
+					<code>
+						{t.schema}.<strong>{t.table}</strong>
+					</code>
+					<span class="desc">{t.description}</span>
+					<span class="rows">{t.rows.toLocaleString()} 列</span>
+				</summary>
+				<table>
+					<thead>
+						<tr>
+							<th>欄位</th>
+							<th>型別</th>
+							<th>說明</th>
+						</tr>
+					</thead>
+					<tbody>
+						{t.columns.map((c) => (
+							<tr>
+								<td>
+									<code>{c.name}</code>
+								</td>
+								<td class="type">{c.type}</td>
+								<td>{c.description}</td>
+							</tr>
+						))}
+					</tbody>
+				</table>
+				<p class="dl">
+					<a href={`${base}/data/cafe/${t.file}`} download>
+						下載 {t.file}
+					</a>
+				</p>
+			</details>
+		))
+	}
+</div>
+
+<style>
+	.schema {
+		margin: 1.25rem 0;
+		border: 1px solid var(--sl-color-gray-5);
+		border-radius: 12px;
+		overflow: hidden;
+	}
+	details + details {
+		border-top: 1px solid var(--sl-color-gray-5);
+	}
+	summary {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 4px 12px;
+		padding: 10px 16px;
+		cursor: pointer;
+		color: var(--sl-color-white);
+		list-style-position: inside;
+	}
+	summary code {
+		font-size: 0.9rem;
+		background: none;
+		padding: 0;
+		color: var(--sl-color-gray-3);
+	}
+	summary code strong {
+		color: var(--sl-color-white);
+	}
+	.desc {
+		font-size: 0.9rem;
+		color: var(--sl-color-gray-2);
+	}
+	.rows {
+		margin-left: auto;
+		font-size: 0.8rem;
+		color: var(--sl-color-gray-3);
+	}
+	table {
+		width: 100%;
+		border-collapse: collapse;
+		font-size: 0.875rem;
+	}
+	th,
+	td {
+		text-align: left;
+		padding: 6px 16px;
+		border-top: 1px solid var(--sl-color-gray-5);
+		color: var(--sl-color-gray-2);
+		vertical-align: top;
+	}
+	th {
+		background: var(--sl-color-gray-6);
+		color: var(--sl-color-white);
+	}
+	td code {
+		font-size: 0.85rem;
+	}
+	.type {
+		font-family: var(--sl-font-mono);
+		font-size: 0.8rem;
+		color: var(--sl-color-gray-3);
+		white-space: nowrap;
+	}
+	.dl {
+		margin: 0;
+		padding: 8px 16px 12px;
+		font-size: 0.85rem;
+	}
+</style>

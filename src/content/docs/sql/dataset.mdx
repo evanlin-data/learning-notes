@@ -1,0 +1,74 @@
+---
+title: 練習資料集：島嶼咖啡
+description: 全站共用的練習資料：一間虛構連鎖咖啡店兩年的訂單、會員、商品和門市資料，照 bronze／silver／gold 分層設計。
+---
+
+import Diagram from '../../../components/Diagram.astro';
+import SqlPlayground from '../../../components/SqlPlayground.astro';
+import SqlSchema from '../../../components/SqlSchema.astro';
+
+**島嶼咖啡**是一間虛構的連鎖咖啡店，在台灣有 6 間門市。這裡有它 2024–2025 兩年的營運資料，全站每一章的範例和練習題都用這套資料。
+
+:::note[資料是假的]
+所有店名、會員姓名和數字都是程式產生的，和任何真實公司無關。資料每次產生的結果都一樣，所以你在網頁上跑出來的數字會和文章裡寫的一致。
+:::
+
+## 這間店的基本狀況
+
+- **6 間門市**：台北 2 間、新北、台中、台南、高雄各 1 間。高雄苓雅店是 2025 年 7 月才開的新店。
+- **20 個商品**：咖啡、茶飲、甜點、輕食四類。2025 年 7 月起咖啡類每杯漲 10 元；法式鹹派在 2025 年 5 月底停售；黑糖燕麥拿鐵是 2026 年的新品，還沒有任何銷售。
+- **400 位會員**，大約一半的訂單是會員消費，另一半是沒有登入會員的路人客。
+- **約 2.2 萬張訂單**，橫跨 2024-01-01 到 2025-12-31，約 3% 是退款單。
+
+這些細節不是隨便設計的，後面的章節會用到：漲價讓「訂單上的單價」和「商品現在的售價」不一樣；沒有銷售的商品、沒消費過的會員是練習 LEFT JOIN 的好材料；新店開幕適合練習「同店比較」。
+
+## 三層資料
+
+資料照業界常見的**分層架構（Medallion Architecture）**放在三個 schema 裡（schema 可以想成資料庫裡的資料夾）：
+
+<Diagram name="sql-layers" caption="同一份資料，經過清理和彙總，變成三種不同用途的表" />
+
+| 層 | 放什麼 | 什麼時候用 |
+|---|---|---|
+| `bronze` | 從 POS、App 直接匯入的原始資料，有重複、空值、格式不一致 | 第 8 章練習資料清理 |
+| `silver` | 清理好的明細資料 | **第 1–5 章幾乎都用這層** |
+| `gold` | 彙總好的報表表，包含天級表和快照表 | 第 6、11 章 |
+
+:::tip[為什麼寫 `FROM orders` 就好？]
+網頁上的資料庫預設會先到 `silver` 找表，所以 `FROM orders` 等於 `FROM silver.orders`。查其他層時要寫完整，例如 `FROM gold.dws_store_sales_daily`。真實公司的資料庫通常也有類似的預設設定，但寫完整的名字比較不會出錯。
+:::
+
+## 所有資料表
+
+點開可以看每個欄位的說明，也可以下載 CSV 用 Excel 或其他工具打開。
+
+<SqlSchema />
+
+## 表和表之間的關係
+
+<Diagram name="sql-cafe-er" caption="silver 層的 5 張表靠編號欄位連起來（第 4 章 JOIN 會用到）" />
+
+- 一張訂單（`orders`）有一到多個品項（`order_items`），用 `order_id` 對應。
+- 訂單上的 `store_id` 對到 `stores`、`customer_id` 對到 `customers`，品項上的 `product_id` 對到 `products`。
+- `customers.referrer_id` 對到同一張表的另一位會員（推薦人），這是第 4 章「自己 JOIN 自己」的例子。
+
+## 自己查查看
+
+資料庫本身也有一張「目錄表」記錄有哪些表，可以用 SQL 查：
+
+export const q1 = `SELECT table_schema, table_name
+FROM information_schema.tables
+WHERE table_catalog = 'cafe'
+ORDER BY table_schema, table_name;`;
+
+<SqlPlayground sql={q1} />
+
+想看某張表有哪些欄位和型別，用 `DESCRIBE`：
+
+export const q2 = `DESCRIBE orders;`;
+
+<SqlPlayground sql={q2} />
+
+:::note[在自己電腦上用這份資料]
+下載上面的 CSV 之後，可以用 [DuckDB](https://duckdb.org/docs/installation/) 直接讀，例如 `SELECT * FROM 'silver.orders.csv';`。也可以匯入 PostgreSQL、MySQL 或任何你在用的資料庫。想在 Databricks 上用，請看[延伸：在 Databricks 上練習](../databricks/)，有一鍵建表的腳本。產生資料的程式在 GitHub repo 的 `scripts/sql-dataset/build.py`。
+:::

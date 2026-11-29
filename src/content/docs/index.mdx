@@ -1,6 +1,6 @@
 ---
 title: 學習筆記
-description: 給新手的繁體中文圖解教學：Git、GitHub、AI Agent。每篇都有圖解、可直接複製的指令、練習清單和小測驗。
+description: 給新手的繁體中文圖解教學：Git、GitHub、SQL、AI Agent。每篇都有圖解、可直接複製的指令或可在網頁上執行的程式、練習清單和小測驗。
 template: splash
 editUrl: false
 lastUpdated: false
@@ -11,6 +11,9 @@ hero:
     - text: 從 Git 開始
       link: git/basics/
       icon: right-arrow
+    - text: SQL 從零到實戰
+      link: sql/
+      variant: minimal
     - text: AI Agent 學習路線
       link: ai-agent/
       variant: minimal
@@ -33,6 +36,16 @@ import { CardGrid, LinkCard } from '@astrojs/starlight/components';
 	/>
 </CardGrid>
 
+## 資料分析
+
+<CardGrid>
+	<LinkCard
+		title="SQL 從零到實戰"
+		description="入門到實務・12 章・直接在網頁上執行｜從第一個 SELECT 到資料倉儲分層、取數思維和 BI 實戰，用同一間虛構咖啡店的資料一路練習，練習題自動批改。"
+		href="sql/"
+	/>
+</CardGrid>
+
 ## AI 與 Agent
 
 <CardGrid>
@@ -47,7 +60,8 @@ import { CardGrid, LinkCard } from '@astrojs/starlight/components';
 
 1. 完全沒碰過 Git：先讀[《Git & GitHub 從零開始》](git/basics/)，每段都打開終端機實際做一次。
 2. 做完練習後：用[《Git Guides 重點整理》](git/guides/)對照官方說法複習。
-3. 會用 Git、想學 AI 開發：走[《AI Agent 學習路線》](ai-agent/)，作品會用 Git 推到 GitHub。
+3. 想學資料分析：走[《SQL 從零到實戰》](sql/)，不用安裝任何東西，打開網頁就能寫。
+4. 會用 Git、想學 AI 開發：走[《AI Agent 學習路線》](ai-agent/)，作品會用 Git 推到 GitHub。
 
 ## 關於這個網站
 

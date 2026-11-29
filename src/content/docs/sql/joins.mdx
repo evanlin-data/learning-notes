@@ -1,0 +1,381 @@
+---
+title: 4 多表查詢：JOIN、UNION、子查詢
+description: 把分散在不同表的資料合起來。學會 INNER JOIN 和 LEFT JOIN 的差別、JOIN 讓數字變大的陷阱、UNION，以及子查詢和 EXISTS。
+---
+
+import Quiz from '../../../components/Quiz.astro';
+import Checklist from '../../../components/Checklist.astro';
+import Diagram from '../../../components/Diagram.astro';
+import SqlPlayground from '../../../components/SqlPlayground.astro';
+
+**基礎**，約 2.5 小時。
+
+:::note[本章目標]
+第 1 章說過，資料庫會把訂單、會員、門市分成不同的表。這章要學怎麼把它們接回來。JOIN 是 SQL 裡最有用、也最容易算錯數字的語法，本章會花不少篇幅在「怎麼不算錯」。
+:::
+
+## 為什麼需要 JOIN
+
+`orders` 裡只有 `store_id`，沒有門市名稱。想做一份「每間門市的營收」給主管看，總不能寫 `store_id = 1`，要把 `stores` 表的名稱接過來：
+
+export const q1 = `SELECT
+    o.order_id,
+    o.store_id,
+    s.store_name,
+    s.city,
+    o.total_amount
+FROM orders AS o
+JOIN stores AS s
+  ON s.store_id = o.store_id
+LIMIT 10;`;
+
+<SqlPlayground sql={q1} />
+
+逐行看：
+
+- `FROM orders AS o`：主要的表是訂單，取個簡短的別名 `o`。
+- `JOIN stores AS s`：要接上門市表，別名 `s`。
+- `ON s.store_id = o.store_id`：**接的條件**，訂單上的門市編號等於門市表的門市編號。
+- `o.order_id`、`s.store_name`：欄位前面加別名，說清楚是哪張表的欄位。兩張表都有 `store_id`，不加別名資料庫會說「不知道你要哪一個」。
+
+:::tip[別名取有意義的縮寫]
+`orders AS o`、`customers AS c`、`order_items AS oi` 這種取首字母的寫法最常見。不要用 `a`、`b`、`t1`，表一多就分不清誰是誰。
+:::
+
+## INNER JOIN 和 LEFT JOIN
+
+<Diagram name="sql-join-types" caption="INNER JOIN 只留兩邊對得上的列；LEFT JOIN 會保留左表的每一列" />
+
+- **`INNER JOIN`**（直接寫 `JOIN` 也是 INNER）：只留下兩邊**都對得上**的列。
+- **`LEFT JOIN`**：左表（寫在 `FROM` 的那張）的每一列**都留下**，右表對不上的欄位填 NULL。
+
+用「每個商品賣了幾杯」看兩者的差別：
+
+export const q2 = `-- INNER JOIN：沒賣過的商品會消失
+SELECT p.product_name, SUM(oi.quantity) AS qty
+FROM products AS p
+JOIN order_items AS oi ON oi.product_id = p.product_id
+GROUP BY p.product_name
+ORDER BY qty DESC;`;
+
+<SqlPlayground sql={q2} />
+
+export const q3 = `-- LEFT JOIN：每個商品都在，沒賣過的數量是 NULL，用 COALESCE 換成 0
+SELECT p.product_name, COALESCE(SUM(oi.quantity), 0) AS qty
+FROM products AS p
+LEFT JOIN order_items AS oi ON oi.product_id = p.product_id
+GROUP BY p.product_name
+ORDER BY qty DESC;`;
+
+<SqlPlayground sql={q3} />
+
+第一句是 19 列，第二句是 20 列，多出來的是還沒開賣的「黑糖燕麥拿鐵」。做報表時，**「沒有」也是一種資訊**：主管問「每個商品賣多少」，少了一個商品比顯示 0 更糟，因為沒人會發現它不見了。
+
+### 用 LEFT JOIN 找「沒有的」
+
+`LEFT JOIN` 之後，右表對不上的列欄位是 NULL，所以加上 `WHERE 右表.欄位 IS NULL`，就能找出「從來沒有……的」：
+
+export const q4 = `-- 從來沒下過單的會員
+SELECT c.customer_id, c.customer_name, c.signup_date
+FROM customers AS c
+LEFT JOIN orders AS o ON o.customer_id = c.customer_id
+WHERE o.order_id IS NULL
+ORDER BY c.signup_date;`;
+
+<SqlPlayground sql={q4} />
+
+有 64 位會員註冊後一次都沒消費過，這是行銷部門會很想要的名單。
+
+### 陷阱：LEFT JOIN 的條件放錯位置
+
+需求：「列出每位會員 2025 年 12 月的訂單，**沒有訂單的會員也要列出來**」。
+
+export const q5 = `-- ❌ 把右表的條件寫在 WHERE：沒有 12 月訂單的會員全部消失了
+SELECT COUNT(DISTINCT c.customer_id) AS members
+FROM customers AS c
+LEFT JOIN orders AS o ON o.customer_id = c.customer_id
+WHERE o.order_time >= '2025-12-01';`;
+
+<SqlPlayground sql={q5} />
+
+export const q6 = `-- ✅ 把右表的條件寫在 ON：先篩選右表再接，左表一個都不少
+SELECT COUNT(DISTINCT c.customer_id) AS members
+FROM customers AS c
+LEFT JOIN orders AS o
+  ON o.customer_id = c.customer_id
+ AND o.order_time >= '2025-12-01';`;
+
+<SqlPlayground sql={q6} />
+
+第一句只剩 225 位，第二句是完整的 400 位。原因是：沒有 12 月訂單的會員，`o.order_time` 是 NULL，`NULL >= '2025-12-01'` 不成立，在 `WHERE` 就被篩掉了，LEFT JOIN 等於白做，變成 INNER JOIN。
+
+**規則：** 用 LEFT JOIN 時，右表的篩選條件放在 `ON`；左表的篩選條件才放在 `WHERE`。
+
+## 陷阱：JOIN 讓數字變大（fan-out）
+
+這是我在實習時看過最多次、也最難發現的錯誤。先看結果：
+
+export const q7 = `-- ❌ 營收被算成兩倍多
+SELECT SUM(o.total_amount) AS revenue
+FROM orders AS o
+JOIN order_items AS oi ON oi.order_id = o.order_id;`;
+
+<SqlPlayground sql={q7} />
+
+export const q8 = `-- 正確的總營收
+SELECT SUM(total_amount) AS revenue
+FROM orders;`;
+
+<SqlPlayground sql={q8} />
+
+一張訂單有好幾個品項。JOIN 之後，一張有 3 個品項的訂單會變成 3 列，**每一列都帶著同一個 `total_amount`**，加總時就被算了 3 次。這叫 **fan-out**（一對多 JOIN 造成的放大）。
+
+可怕的是它不會報錯，數字看起來也很像真的。我實習時遇過一張把「每筆資料依商品 × 時間區間攤開」的表，像入金金額這種「每個客戶只有一個值」的欄位跟著被複製，加總後虛高 2–3 倍，要特別處理才能還原。
+
+**怎麼避免：**
+
+1. JOIN 之前先想：這兩張表是一對一、一對多，還是多對多？**JOIN 之後一列代表什麼？**
+2. 金額要在它**原本的顆粒度**加總。訂單金額在訂單表算，品項金額在明細表算：
+
+export const q9 = `-- ✅ 用明細自己的金額加總（品項小計，折扣前）
+SELECT SUM(oi.quantity * oi.unit_price) AS item_sales
+FROM order_items AS oi;`;
+
+<SqlPlayground sql={q9} />
+
+3. 需要兩種顆粒度的資料時，**先把多的那邊彙總到相同顆粒度，再 JOIN**（下一章的 CTE 會讓這件事更好寫）。
+4. 養成核對的習慣：JOIN 前後各算一次總數或列數，不一樣就要能解釋為什麼。第 7 章會專門講核對。
+
+## 多張表一起 JOIN
+
+JOIN 可以一直接下去。「2025 年各類別、各門市的商品銷售額」需要 4 張表：
+
+export const q10 = `SELECT
+    s.store_name,
+    p.category,
+    SUM(oi.quantity * oi.unit_price) AS sales
+FROM order_items AS oi
+JOIN orders   AS o ON o.order_id   = oi.order_id
+JOIN products AS p ON p.product_id = oi.product_id
+JOIN stores   AS s ON s.store_id   = o.store_id
+WHERE o.status = 'completed'
+  AND o.order_time >= '2025-01-01'
+  AND o.order_time <  '2026-01-01'
+GROUP BY s.store_name, p.category
+ORDER BY s.store_name, sales DESC;`;
+
+<SqlPlayground sql={q10} />
+
+這裡從最細的 `order_items` 出發，每個品項往上接到它的訂單、商品和門市都是「多對一」，所以列數不會變多，加總品項金額也不會重複。**從最細的表出發往上接**，是避免 fan-out 的好習慣。
+
+## 自己 JOIN 自己
+
+`customers.referrer_id` 是推薦人的會員編號，推薦人也在 `customers` 表裡。同一張表用兩個別名，就能把推薦人的名字接過來：
+
+export const q11 = `SELECT
+    c.customer_id,
+    c.customer_name,
+    r.customer_name AS referrer_name
+FROM customers AS c
+JOIN customers AS r ON r.customer_id = c.referrer_id
+ORDER BY c.customer_id
+LIMIT 10;`;
+
+<SqlPlayground sql={q11} />
+
+這叫 **self join**，常用在員工和主管、分類和上層分類這種「同一種東西之間有關係」的資料。
+
+## 其他 JOIN
+
+- **`FULL OUTER JOIN`**：兩邊都全部保留，對不上的那邊填 NULL。常用在比對兩份名單差在哪裡。（MySQL 不支援，要用 LEFT JOIN 和 RIGHT JOIN 再 UNION。）
+- **`RIGHT JOIN`**：和 LEFT JOIN 相反，保留右表。實務上很少用，把兩張表對調改寫成 LEFT JOIN 比較好讀。
+- **`CROSS JOIN`**：沒有條件，每一列配上另一張表的每一列。6 間店 × 12 個月 = 72 列，可以用來產生「每間店每個月」的完整骨架，再 LEFT JOIN 實際數字，沒有營業的月份才不會不見。
+
+export const q12 = `SELECT s.store_name, m.month
+FROM stores AS s
+CROSS JOIN (
+    SELECT * FROM generate_series(DATE '2025-01-01', DATE '2025-12-01', INTERVAL 1 MONTH) AS t(month)
+) AS m
+ORDER BY s.store_id, m.month
+LIMIT 15;`;
+
+<SqlPlayground sql={q12} />
+
+## UNION：把結果上下疊起來
+
+JOIN 是左右接，**UNION** 是上下疊：兩個查詢的欄位數和型別要一樣。
+
+- `UNION ALL`：直接疊，重複的列也保留。
+- `UNION`：疊完再去除重複。
+
+export const q13 = `SELECT '門市' AS type, store_name AS name FROM stores
+UNION ALL
+SELECT '商品', product_name FROM products WHERE category = 'coffee'
+ORDER BY type, name;`;
+
+<SqlPlayground sql={q13} />
+
+:::tip[預設用 UNION ALL]
+`UNION` 要比對全部的列才能去重，資料多時很慢，而且可能把「剛好一樣、但其實是不同筆」的資料去掉。除非你確定要去重，否則用 `UNION ALL`。
+:::
+
+## 子查詢：查詢裡面包查詢
+
+括號裡可以再放一句完整的查詢，叫做**子查詢**（subquery）。常見的三種用法：
+
+**1. 當成一個值**：「金額高於平均的訂單有幾張？」
+
+export const q14 = `SELECT COUNT(*) AS above_avg
+FROM orders
+WHERE total_amount > (SELECT AVG(total_amount) FROM orders);`;
+
+<SqlPlayground sql={q14} />
+
+**2. 當成一份清單**，搭配 `IN`：「買過甜點的會員有幾位？」
+
+export const q15 = `SELECT COUNT(*) AS dessert_buyers
+FROM customers
+WHERE customer_id IN (
+    SELECT o.customer_id
+    FROM orders AS o
+    JOIN order_items AS oi ON oi.order_id = o.order_id
+    JOIN products AS p ON p.product_id = oi.product_id
+    WHERE p.category = 'dessert'
+);`;
+
+<SqlPlayground sql={q15} />
+
+**3. 當成一張表**，放在 `FROM` 後面。上一章第 4 題就是這種用法。
+
+### EXISTS 和 NOT IN 的大坑
+
+「沒下過單的會員有幾位？」直覺會這樣寫：
+
+export const q16 = `-- ❌ 結果是 0
+SELECT COUNT(*) AS never_ordered
+FROM customers
+WHERE customer_id NOT IN (SELECT customer_id FROM orders);`;
+
+<SqlPlayground sql={q16} />
+
+答案明明是 64，為什麼是 0？因為 `orders.customer_id` 裡有 NULL（非會員訂單）。第 2 章講過，`NOT IN` 的清單裡只要有一個 NULL，結果就全部變成「不知道」，一筆都不會留下。
+
+用 `NOT EXISTS` 就沒有這個問題：
+
+export const q17 = `-- ✅ NOT EXISTS：只要找不到對應的訂單就成立
+SELECT COUNT(*) AS never_ordered
+FROM customers AS c
+WHERE NOT EXISTS (
+    SELECT 1
+    FROM orders AS o
+    WHERE o.customer_id = c.customer_id
+);`;
+
+<SqlPlayground sql={q17} />
+
+`EXISTS (子查詢)` 的意思是「子查詢至少找得到一列」，子查詢裡 `SELECT` 什麼不重要，習慣寫 `SELECT 1`。
+
+:::caution[NOT IN 後面接子查詢時，改用 NOT EXISTS]
+`NOT IN (1, 2, 3)` 這種自己寫死的清單沒問題；但 `NOT IN (SELECT ...)` 的子查詢只要可能出現 NULL，就會默默得到錯的結果。養成習慣：**子查詢的「不在裡面」一律用 `NOT EXISTS`**，或用前面的 `LEFT JOIN ... IS NULL`。
+:::
+
+## 練習題
+
+export const ex1 = `SELECT s.store_name, COUNT(*) AS delivery_orders
+FROM orders AS o
+JOIN stores AS s ON s.store_id = o.store_id
+WHERE o.channel = 'delivery'
+  AND o.order_time >= '2025-12-01'
+  AND o.order_time <  '2026-01-01'
+GROUP BY s.store_name;`;
+
+<SqlPlayground id="sql-ch4-ex1" solution={ex1}>
+**第 1 題**　2025 年 12 月，每間門市（顯示**門市名稱**）有幾張外送（`delivery`）訂單？
+</SqlPlayground>
+
+export const ex2 = `SELECT p.category, SUM(oi.quantity * oi.unit_price) AS sales
+FROM order_items AS oi
+JOIN orders   AS o ON o.order_id   = oi.order_id
+JOIN products AS p ON p.product_id = oi.product_id
+WHERE o.status = 'completed'
+  AND o.order_time >= '2025-01-01'
+  AND o.order_time <  '2026-01-01'
+GROUP BY p.category;`;
+
+<SqlPlayground id="sql-ch4-ex2" solution={ex2}>
+**第 2 題**　2025 年**已完成**訂單中，每個商品類別（`category`）的銷售額是多少？銷售額 = 數量 × 單價（用 `order_items` 的 `quantity * unit_price`）。
+</SqlPlayground>
+
+export const ex3 = `SELECT r.customer_id, r.customer_name, COUNT(*) AS referred
+FROM customers AS c
+JOIN customers AS r ON r.customer_id = c.referrer_id
+GROUP BY r.customer_id, r.customer_name
+HAVING COUNT(*) >= 2;`;
+
+<SqlPlayground id="sql-ch4-ex3" solution={ex3}>
+**第 3 題**　推薦過 **2 位以上**新會員的推薦人有誰？列出推薦人的 `customer_id`、姓名和推薦人數。
+</SqlPlayground>
+
+export const ex4 = `SELECT COUNT(*) AS members
+FROM customers AS c
+WHERE NOT EXISTS (
+    SELECT 1
+    FROM orders AS o
+    WHERE o.customer_id = c.customer_id
+      AND o.order_time >= '2025-12-01'
+      AND o.order_time <  '2026-01-01'
+);`;
+
+<SqlPlayground id="sql-ch4-ex4" solution={ex4}>
+**第 4 題**　有幾位會員在 2025 年 12 月**沒有**任何訂單（包含從來沒下過單的）？答案只要一個數字。
+</SqlPlayground>
+
+export const ex5 = `SELECT p.product_name, COALESCE(SUM(oi.quantity), 0) AS qty
+FROM products AS p
+LEFT JOIN order_items AS oi
+  ON oi.product_id = p.product_id
+GROUP BY p.product_name;`;
+
+<SqlPlayground id="sql-ch4-ex5" solution={ex5}>
+**第 5 題**　列出**每一個**商品的名稱和累計賣出的數量（`quantity` 加總），沒賣過的商品顯示 **0**。
+</SqlPlayground>
+
+<Checklist
+	id="sql-ch4"
+	items={[
+		'說得出 INNER JOIN 和 LEFT JOIN 的差別，以及什麼時候要用 LEFT JOIN',
+		'自己重現一次 fan-out，並說明營收為什麼變大',
+		'知道 LEFT JOIN 時右表的條件要放在 <code>ON</code>',
+		'5 題練習題都答對',
+	]}
+/>
+
+<Quiz
+	id="sql-ch4"
+	questions={[
+		{
+			q: 'orders JOIN order_items 之後直接 SUM(orders.total_amount)，結果會怎樣？',
+			options: ['正確', '變小', '變大，有多個品項的訂單被重複計算', '會報錯'],
+			answer: 2,
+			explain: '一張訂單有幾個品項，JOIN 後就有幾列，每列都帶著同一個 total_amount。這就是 fan-out，金額要在原本的顆粒度加總。',
+		},
+		{
+			q: '想列出「所有會員」以及他們的訂單數（沒下單的顯示 0），該用哪一種 JOIN？',
+			options: ['INNER JOIN', 'customers LEFT JOIN orders', 'orders LEFT JOIN customers', 'CROSS JOIN'],
+			answer: 1,
+			explain: '要保留所有會員，會員表要放在左邊再 LEFT JOIN 訂單，最後用 COALESCE 把 NULL 換成 0。',
+		},
+		{
+			q: 'WHERE customer_id NOT IN (SELECT customer_id FROM orders)，而 orders.customer_id 有 NULL，結果會是？',
+			options: ['正確找出沒下單的人', '一筆都沒有', '全部會員', '會報錯'],
+			answer: 1,
+			explain: 'NOT IN 的清單裡只要有 NULL，每一列的判斷結果都是「不知道」，所以一筆都不會留下。改用 NOT EXISTS。',
+		},
+		{
+			q: 'UNION 和 UNION ALL 的差別是？',
+			options: ['UNION 是左右接，UNION ALL 是上下疊', 'UNION 會去除重複的列，UNION ALL 全部保留', 'UNION ALL 會排序', '沒有差別'],
+			answer: 1,
+			explain: '兩個都是上下疊。UNION 多做一次去重，比較慢，也可能誤刪資料，沒有需要時用 UNION ALL。',
+		},
+	]}
+/>

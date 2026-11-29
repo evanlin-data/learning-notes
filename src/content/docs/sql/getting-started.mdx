@@ -1,0 +1,219 @@
+---
+title: 1 開始之前：資料庫、資料表和 SQL
+description: 認識資料庫、資料表、欄和列，跑出第一句 SQL，並搞懂 SQL 的執行順序。這是後面所有章節的地基。
+---
+
+import Quiz from '../../../components/Quiz.astro';
+import Checklist from '../../../components/Checklist.astro';
+import Diagram from '../../../components/Diagram.astro';
+import SqlPlayground from '../../../components/SqlPlayground.astro';
+
+**入門**，約 1 小時。
+
+:::note[本章目標]
+知道資料存在哪裡、長什麼樣子，跑出第一句 SQL，並記住一件很多人學了很久才發現的事：SQL 不是照你寫的順序執行的。
+:::
+
+## SQL 是什麼？
+
+公司的資料（訂單、會員、點擊紀錄……）通常不是放在 Excel，而是放在**資料庫**裡。資料庫很會存大量資料，但它不會主動告訴你任何事，你要用一種它聽得懂的語言去問。這個語言就是 **SQL**（Structured Query Language，唸作 S-Q-L 或 sequel）。
+
+```sql
+SELECT store_name FROM stores WHERE city = '台北市';
+```
+
+就算沒學過，大概也猜得出這句在問「台北市有哪些門市？」。SQL 讀起來很像英文句子，這也是它五十年來一直是資料分析標準工具的原因。資料分析師、BI 工程師、資料工程師、PM、行銷分析……幾乎所有和數據相關的職位都會用到它。
+
+## 資料庫、資料表、欄和列
+
+如果你用過 Excel，可以這樣對照：
+
+| 資料庫 | Excel | 島嶼咖啡的例子 |
+|---|---|---|
+| 資料庫 Database | 一整個資料夾的檔案 | 島嶼咖啡的所有資料 |
+| 資料表 Table | 一張工作表 | `orders`（訂單）、`customers`（會員） |
+| 欄 Column | 一欄 | `order_time`（下單時間）、`total_amount`（金額） |
+| 列 Row | 一列 | 一張訂單 |
+
+<Diagram name="sql-table-anatomy" caption="一張資料表：每一列是一筆紀錄，每一欄是一種屬性" />
+
+不過資料表和 Excel 有三個重要的不同：
+
+1. **每一欄的型別是固定的。** `total_amount` 是整數，就不能在裡面打「免費」兩個字。Excel 隨便你填，資料庫不行，這是資料庫比較可靠的原因。
+2. **列沒有固定順序。** Excel 的第 5 列永遠是第 5 列，資料表沒有「第幾列」的概念。想要照某種順序看，要自己用 `ORDER BY` 排序（第 2 章）。
+3. **一張表只記一種東西。** 訂單一張表、會員一張表、門市一張表，需要的時候再用 `JOIN` 合起來（第 4 章）。這樣同一位會員的資料只要存一次，改地址時也只要改一個地方。
+
+## 跑出你的第一句 SQL
+
+下面的框框是一個真的資料庫，直接在你的瀏覽器裡執行。按下「**執行**」（或在編輯器裡按 `⌘ + Enter`／`Ctrl + Enter`）：
+
+export const q1 = `SELECT * FROM stores;`;
+
+<SqlPlayground sql={q1} />
+
+第一次執行要下載資料庫引擎和資料，會等個幾秒，之後就很快了。你應該會看到島嶼咖啡的 6 間門市。
+
+這句的意思是：「從 `stores` 這張表（`FROM stores`），把所有欄位（`SELECT *`）拿出來」。`*` 代表全部欄位，句尾的分號 `;` 代表這句結束。
+
+**動手改改看：** 把 `stores` 改成 `products` 再執行一次，看看店裡賣哪些東西。改壞了也沒關係，按「↺ 重設」就會恢復原狀。
+
+## 資料型別與 NULL
+
+每一欄都有型別。最常見的幾種：
+
+| 型別 | 存什麼 | 例子 |
+|---|---|---|
+| `INTEGER`、`BIGINT` | 整數 | `store_id`、`total_amount` |
+| `DECIMAL`、`DOUBLE` | 有小數的數字 | 平均金額、比率 |
+| `VARCHAR`（也叫 `STRING`、`TEXT`） | 文字 | `store_name`、`channel` |
+| `DATE` | 日期 | `2025-07-01` |
+| `TIMESTAMP` | 日期加時間 | `2025-07-01 08:30:00` |
+| `BOOLEAN` | 是或否 | `is_active` |
+
+還有一個特別的值叫 **NULL**，意思是「沒有值」或「不知道」。執行下面這句，注意 `gender`、`birth_year`、`email` 欄裡斜體的 NULL：
+
+export const q2 = `SELECT * FROM customers LIMIT 10;`;
+
+<SqlPlayground sql={q2} />
+
+:::caution[NULL 不是 0，也不是空白]
+NULL 代表「這裡沒有資料」：會員沒填性別、非會員的訂單沒有會員編號。它和數字 0、空字串 `''` 都不一樣，處理方式也不一樣。NULL 是 SQL 裡最常造成「數字算錯」的元兇，第 2 章會專門講。
+:::
+
+`LIMIT 10` 的意思是只拿前 10 列。探索一張不熟的表時，先加 `LIMIT` 看幾列長什麼樣子，是個好習慣。
+
+## SQL 的執行順序
+
+這是本章最重要的一段。一句完整的查詢最多會有這幾個部分，**寫的時候必須照這個順序**：
+
+```sql
+SELECT    要哪些欄位
+FROM      從哪張表
+WHERE     篩選哪些列
+GROUP BY  怎麼分組
+HAVING    篩選哪些組
+ORDER BY  怎麼排序
+LIMIT     只要幾列
+```
+
+但資料庫**執行**的順序不一樣：
+
+<Diagram name="sql-execution-order" caption="資料庫先找表、篩選、分組，最後才挑欄位、排序" />
+
+可以想成在倉庫找貨：先走到對的貨架（FROM），把不符合條件的拿掉（WHERE），分類裝箱（GROUP BY），丟掉不要的箱子（HAVING），最後才決定每箱要貼哪些標籤（SELECT），排好隊（ORDER BY），只出前幾箱（LIMIT）。
+
+記住這個順序，很多錯誤就說得通了。例如在 `SELECT` 裡取的別名，在標準 SQL 裡不能拿到 `WHERE` 用，因為執行 `WHERE` 的時候，`SELECT` 還沒發生。後面每一章遇到相關的錯誤，都會再回來對照這張圖。
+
+:::note[本站的 DuckDB 比較寬鬆]
+本站用的 DuckDB 其實允許在 `WHERE` 用 `SELECT` 的別名，但 PostgreSQL、SQL Server 等多數資料庫不行。為了寫出到哪裡都能跑的 SQL，建議不要依賴這個功能。
+:::
+
+## 這些表是從哪裡來的？
+
+你剛剛查的 `stores`、`customers`，完整的名字其實是 `silver.stores`、`silver.customers`。試試看：
+
+export const q3 = `SELECT * FROM silver.stores;`;
+
+<SqlPlayground sql={q3} />
+
+結果和 `FROM stores` 一模一樣。`silver` 是一個 **schema**，可以想成資料庫裡的資料夾。
+
+在公司裡，資料通常不是一張表就搞定的。從系統來的原始資料會先放在一層（例如 `bronze`），清理過的放在另一層（`silver`），彙總成報表的再放一層（`gold`）。這叫做**分層架構**，很多公司都這樣設計，只是每家取的名字不太一樣。
+
+初學階段你只要知道兩件事：
+
+- 第 1–5 章用的都是 `silver` 這層清理好的資料，網頁會自動幫你找，所以只寫 `FROM orders` 就可以。
+- 實際工作時，**找對表**和寫對 SQL 一樣重要。第 6 章會完整介紹分層、表的類型，以及怎麼判斷該查哪張表。
+
+想先看看有哪些表，可以到[練習資料集](../dataset/)。
+
+## 同一種語言，不同的方言
+
+SQL 有國際標準，但每家資料庫都有自己的「方言」，就像同樣是中文，台灣和中國的用詞不完全一樣。大部分的寫法是通用的，差異多半在函數名稱和少數語法。
+
+| 資料庫 | 常見在哪裡 |
+|---|---|
+| PostgreSQL | 很多新創和網路公司的主資料庫 |
+| MySQL | 網站後台、電商系統 |
+| SQL Server | 使用微軟系統的企業 |
+| Databricks（Spark SQL）、BigQuery、Snowflake | 雲端資料倉儲，資料量大的公司做分析用 |
+| **DuckDB（本站）** | 在自己電腦或瀏覽器上分析資料 |
+
+舉個例子，「只拿前 10 列」在大部分資料庫是 `LIMIT 10`，在 SQL Server 要寫成 `SELECT TOP 10 ...`。
+
+本站的 DuckDB 語法和 PostgreSQL、Databricks 很接近。遇到差異較大的地方，會用「Databricks 寫法」或「其他資料庫」的提示框標出來。學會一種，換到另一種通常只要幾天就能上手。
+
+## 寫出好讀的 SQL
+
+SQL 不分大小寫，也不在乎換行和空格，所以下面兩句的結果完全一樣：
+
+```sql
+select store_name,city from stores where region='北部' order by store_id;
+```
+
+```sql
+SELECT
+    store_name,
+    city
+FROM stores
+WHERE region = '北部'
+ORDER BY store_id;
+```
+
+但第二種好讀太多了。實務上 SQL 常常一寫就是幾十上百行，還要給同事看、三個月後自己改，所以從第一天就養成習慣：
+
+- **關鍵字大寫**（`SELECT`、`FROM`），表名和欄位名小寫。
+- **每個子句換行**，欄位多的時候一個欄位一行。
+- **用 `--` 寫註解**，說明「為什麼這樣寫」，例如 `-- 只算已完成的訂單，退款單不算營收`。
+- **每句結尾加分號**，一次執行多句時才分得開。
+
+export const q4 = `-- 這是註解，資料庫會跳過這一行
+SELECT
+    product_name,
+    category,
+    price            -- 目前售價
+FROM products
+WHERE is_active      -- 只看還在賣的
+ORDER BY price DESC;`;
+
+<SqlPlayground sql={q4} />
+
+<Checklist
+	id="sql-ch1"
+	items={[
+		'執行過 <code>SELECT * FROM stores;</code>，看到 6 間門市',
+		'把表名換成 <code>products</code>、<code>orders</code> 各執行一次，看看它們有哪些欄位',
+		'在 <code>customers</code> 的結果裡找到 NULL，說得出它和 0、空白的差別',
+		'不看圖，寫出 SQL 的執行順序：FROM → WHERE → GROUP BY → HAVING → SELECT → ORDER BY → LIMIT',
+	]}
+/>
+
+<Quiz
+	id="sql-ch1"
+	questions={[
+		{
+			q: '在資料表裡，「一位會員」通常對應到什麼？',
+			options: ['一欄', '一列', '一個 schema', '一個資料庫'],
+			answer: 1,
+			explain: '每一列是一筆紀錄。會員表的每一列是一位會員，訂單表的每一列是一張訂單。欄則是屬性，例如姓名、生日。',
+		},
+		{
+			q: '下面哪一個子句「最先」被資料庫執行？',
+			options: ['SELECT', 'WHERE', 'FROM', 'ORDER BY'],
+			answer: 2,
+			explain: '資料庫要先知道從哪張表拿資料（FROM），才能篩選（WHERE）、分組，最後才挑欄位（SELECT）和排序。',
+		},
+		{
+			q: '會員沒有填 email，email 欄位最可能是什麼值？',
+			options: ['0', 'NULL', '空白鍵', '"沒有"'],
+			answer: 1,
+			explain: 'NULL 代表沒有值或不知道。它和 0、空字串都不一樣，判斷時也要用專門的寫法（IS NULL，第 2 章會教）。',
+		},
+		{
+			q: '為什麼資料表要把訂單、會員、門市分成不同的表，而不是全部放在一張大表？',
+			options: ['因為資料庫一張表放不下', '同樣的資料只存一次，比較不會出現前後不一致', '這樣查詢比較慢，比較安全', '只是習慣，沒有特別原因'],
+			answer: 1,
+			explain: '如果每張訂單都抄一次會員的地址，會員搬家時就要改幾百個地方，漏改就會不一致。分表存、需要時再 JOIN，是資料庫設計的基本原則。',
+		},
+	]}
+/>
