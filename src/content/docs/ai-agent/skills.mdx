@@ -7,7 +7,9 @@ import Quiz from '../../../components/Quiz.astro';
 import Checklist from '../../../components/Checklist.astro';
 import Diagram from '../../../components/Diagram.astro';
 
-**第 8 週**，約 5–6 小時。
+**第 10 週**，約 5–6 小時。
+
+<small>內容最後核對官方文件：2026 年 12 月</small>
 
 :::note[本站目標]
 分清楚 Tool、MCP、Skill 各自負責什麼，並寫一個搭配你 MCP server 的 Skill，讓 Agent 不只「能查資料」，還「知道你們團隊怎麼做分析」。
@@ -15,7 +17,7 @@ import Diagram from '../../../components/Diagram.astro';
 
 ## 工具給能力，Skill 給做法
 
-[第 7 站](../mcp/)之後，Agent 已經能查資料庫了。但它還不知道：淨營收要不要扣掉測試帳號的訂單？抽獎活動的成本該怎麼算？週報要用什麼格式？這些「團隊知識和做事方法」，就是 Skill 要裝的東西。
+[第 9 站](../mcp/)之後，Agent 已經能查資料庫了。但它還不知道：淨營收要不要扣掉測試帳號的訂單？抽獎活動的成本該怎麼算？週報要用什麼格式？這些「團隊知識和做事方法」，就是 Skill 要裝的東西。
 
 :::tip[比喻]
 MCP 像是給新同事開好系統權限；Skill 像是交給他一本部門 SOP——「做活動週報時，先查這三張表、注意這兩個口徑陷阱、照這個格式寫」。有權限沒 SOP，他會亂做；有 SOP 沒權限，他做不了。
@@ -114,7 +116,7 @@ CLAUDE.md 跟 Skill 的差別：CLAUDE.md **每次都載入**，所以要短；S
 
 ### Subagent：派一位同事去處理
 
-把子任務交給另一個獨立的 Agent，它有自己的 context，做完只把結論交回來，主對話保持乾淨。例如「去讀這 30 個 SQL 檔，整理出用到哪些表」，中間讀的大量內容不會塞進你的主對話。[第 13 站](../multi-agent/)會用程式實作同樣的概念。
+把子任務交給另一個獨立的 Agent，它有自己的 context，做完只把結論交回來，主對話保持乾淨。例如「去讀這 30 個 SQL 檔，整理出用到哪些表」，中間讀的大量內容不會塞進你的主對話。[第 16 站](../multi-agent/)會用程式實作同樣的概念。
 
 ### Hooks：在特定時機自動執行腳本
 

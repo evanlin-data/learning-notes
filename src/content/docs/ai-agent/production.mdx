@@ -1,0 +1,257 @@
+---
+title: 上線與監控：從自己的電腦到給別人用
+description: 把 Agent 包成服務、管理模型和 prompt 的版本、用 tracing 記錄每一步、用 SQL 分析 log 監控品質和成本，以及上線前的檢查清單。
+---
+
+import Quiz from '../../../components/Quiz.astro';
+import Checklist from '../../../components/Checklist.astro';
+
+**第 13 週前半**，約 4 小時。
+
+<small>內容最後核對官方文件：2026 年 12 月</small>
+
+:::note[本站目標]
+知道一個在自己電腦上跑得動的 Agent，要交給別人使用之前還差哪些事：包成服務、版本管理、追蹤每一步、監控品質和成本，以及出問題時怎麼辦。
+:::
+
+## 在你電腦上能跑，跟給別人用，差在哪？
+
+到[第 14 站](../safety-cost/)為止，你的 Agent 已經答得對、不闖禍、不燒錢。但它還是一支「你自己在終端機執行」的程式。要給同事或使用者用，還會遇到這些問題：
+
+| 問題 | 例子 | 本站的做法 |
+|---|---|---|
+| 別人怎麼用？ | 同事不會開終端機 | 包成 API 服務或網頁 |
+| 改了東西會不會壞？ | 官方推出新模型，你想換 | 版本管理、換之前先跑評估 |
+| 出錯時怎麼查？ | 使用者說「它昨天答錯了」 | Tracing：記下每一步 |
+| 它現在表現怎麼樣？ | 答對率是不是越來越差？ | 監控指標、收集回饋 |
+| API 掛了怎麼辦？ | 服務暫時無法使用 | 重試、備援、友善的錯誤訊息 |
+
+## 包成一個 API 服務
+
+最簡單的方式是用 [FastAPI](https://fastapi.tiangolo.com/) 把 `run_agent` 包成一個網址，其他程式或網頁都可以呼叫它。
+
+```bash title="終端機"
+pip install fastapi uvicorn
+```
+
+```python title="s15_server.py"
+import uuid, time
+from fastapi import FastAPI
+from pydantic import BaseModel
+from s5_agent import run_agent, TRACE
+from tracing import save_trace          # 下面會寫
+
+app = FastAPI()
+
+class Question(BaseModel):
+    question: str
+    user: str = "anonymous"
+
+@app.post("/ask")
+def ask(q: Question):
+    request_id = uuid.uuid4().hex[:12]                 # 每個請求一個編號，出問題時用來查
+    t0 = time.time()
+    try:
+        answer = run_agent(q.question)
+        status = "ok"
+    except Exception as e:                             # 重試之後還是失敗
+        answer, status = "系統暫時無法回答，請稍後再試。", f"error: {type(e).__name__}"
+    save_trace(request_id, q.user, q.question, answer, status, time.time() - t0, list(TRACE))
+    return {"request_id": request_id, "answer": answer}
+```
+
+```bash title="終端機"
+uvicorn s15_server:app --reload
+# 另開一個終端機測試：
+curl -X POST localhost:8000/ask -H "Content-Type: application/json" \
+     -d '{"question": "CP2026_09 的總營收是多少？"}'
+```
+
+幾個上線時要注意的事：
+
+- **回傳 `request_id`。** 使用者回報問題時，你用這個編號就能找到完整的紀錄。
+- **出錯時給友善的訊息。** 不要把錯誤的程式細節丟給使用者，詳細的錯誤寫進 log。
+- **長任務不要讓使用者乾等。** Agent 可能要跑一分鐘。可以用[第 2 站](../api/)的串流讓文字慢慢出現，或改成「先回覆收到，做完再通知」的背景工作。
+- **注意 `TRACE` 是全域變數。** 同時有好幾個人在用時，每個請求的紀錄會混在一起。練習時沒關係，正式上線要改成每個請求各自一份。
+
+## 版本管理：模型會換、prompt 會改
+
+AI 系統有三樣東西會變，每一樣都可能讓結果變好或變壞：
+
+1. **模型**：官方會推出新模型，舊模型也會被淘汰。程式裡要**寫死完整的型號名稱**，不要用「最新版」這種會自己變的名稱，換模型前先跑一次[第 13 站](../evals/)的評估集。
+2. **Prompt 和工具說明**：放進 Git 管理，每次修改都寫清楚改了什麼、評估結果如何。
+3. **資料和口徑**：口徑改了，評估集的正解也要跟著更新。
+
+一個簡單的習慣：在每一筆 trace 裡記下當時用的模型和 prompt 版本。之後發現某天開始變差，就能對照是哪一次修改造成的。
+
+```python
+PROMPT_VERSION = "2026-12-15-a"          # 每次改 SYSTEM 就更新
+# save_trace 時一起記下 MODEL 和 PROMPT_VERSION
+```
+
+## Tracing：記下每一步
+
+[第 5 站](../agent-loop/)的 `TRACE` 只記了工具呼叫。正式上線的 tracing 會記得更完整：每一次模型呼叫和每一次工具呼叫都是一筆「span」，有開始時間、花了多久、用了多少 token、成功或失敗，全部掛在同一個請求底下。
+
+```text
+請求 a1b2c3（使用者 amy，共 8.4 秒，$0.031）
+├─ 模型呼叫 #1         1.2 秒   input 2,100 / output 80
+├─ 工具 get_schema      0.01 秒  ok
+├─ 模型呼叫 #2         1.8 秒   input 2,900 / output 150
+├─ 工具 run_sql         0.05 秒  error: no such column: revenue
+├─ 模型呼叫 #3         1.6 秒   input 3,300 / output 140
+├─ 工具 run_sql         0.04 秒  ok
+└─ 模型呼叫 #4         3.7 秒   input 3,700 / output 420   → 最終答案
+```
+
+看這張樹狀圖，一眼就知道：時間花在哪裡、哪一步出錯、哪一步最貴。
+
+先用最簡單的方式做：每個請求存成 JSONL 檔的一行。
+
+```python title="tracing.py"
+import json, time
+from pathlib import Path
+from s5_agent import MODEL
+
+PROMPT_VERSION = "2026-12-15-a"
+LOG = Path("logs/traces.jsonl")
+
+def save_trace(request_id, user, question, answer, status, seconds, steps):
+    LOG.parent.mkdir(exist_ok=True)
+    with LOG.open("a", encoding="utf-8") as f:
+        f.write(json.dumps({
+            "request_id": request_id, "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "user": user, "model": MODEL, "prompt_version": PROMPT_VERSION,
+            "question": question, "answer": answer, "status": status,
+            "seconds": round(seconds, 2), "steps": steps,
+            "tool_errors": sum(1 for s in steps if not s["ok"]),
+        }, ensure_ascii=False) + "\n")
+```
+
+規模變大之後，可以改用專門的工具。業界正在把 AI 的 tracing 格式標準化（[OpenTelemetry 的 GenAI 規範](https://opentelemetry.io/docs/specs/semconv/gen-ai/)），像 [Langfuse](https://langfuse.com/) 這類開源工具可以收集 trace、畫出上面那種樹狀圖，還能直接在介面上做評估。概念跟你自己寫的完全一樣。
+
+## 用 SQL 監控：你的老本行
+
+log 存成 JSONL，就能用 SQL 分析。DuckDB 可以直接查 JSONL 檔，這正是[《SQL 從零到實戰》](../../sql/)練過的技能：
+
+```sql title="監控查詢（DuckDB）"
+-- 每天的請求數、成功率、平均秒數、工具錯誤率
+SELECT
+    CAST(time AS DATE)                                   AS day,
+    COUNT(*)                                             AS requests,
+    ROUND(AVG(CASE WHEN status = 'ok' THEN 1 ELSE 0 END), 3) AS success_rate,
+    ROUND(AVG(seconds), 1)                               AS avg_seconds,
+    ROUND(SUM(tool_errors) * 1.0 / COUNT(*), 2)          AS tool_errors_per_request
+FROM read_json_auto('logs/traces.jsonl')
+GROUP BY day
+ORDER BY day;
+```
+
+值得每天看的指標：
+
+| 指標 | 為什麼重要 |
+|---|---|
+| 成功率、錯誤類型 | API 錯誤、逾時、超過步數上限的比例 |
+| 平均和最慢的回應時間 | 使用者等太久就不會再用 |
+| 每個請求的平均花費 | 預算控制，也能發現某類問題特別貴 |
+| 平均步數、工具錯誤率 | 突然變多，通常代表 prompt、資料或模型有變化 |
+| 使用者回饋 | 唯一直接反映「答得好不好」的指標 |
+
+## 收集回饋，讓評估集持續長大
+
+上線後最有價值的資料，是**真實使用者的問題和他們的反應**：
+
+1. 在介面上放「👍 / 👎」按鈕，連同 `request_id` 記下來。
+2. 每週看一次 👎 的紀錄，用 trace 找出錯在哪裡。
+3. 把這些題目（去掉個人資料後）加進[第 13 站](../evals/)的評估集。
+4. 修正之後跑評估，確認修好了、也沒有弄壞別的。
+
+另外也可以定期抽樣 5% 的請求，用 LLM-as-judge 自動評分，追蹤品質的長期趨勢。這叫**線上評估**，跟上線前的**離線評估**互補。
+
+## 出問題時的備援
+
+- **API 暫時錯誤**：SDK 會自動重試（[第 3 站](../structured-output/)）。重試都失敗時，給使用者友善的訊息，不要讓畫面卡住。
+- **某個模型過載**：可以準備一個備用模型，主要模型失敗時改用它。備用模型也要跑過評估集。
+- **花費異常**：設定告警，例如一小時的花費超過平常的三倍就通知你。帳號的花費上限是最後防線。
+- **答案品質突然變差**：用 trace 裡的 `model` 和 `prompt_version` 找出是哪一次變更，必要時退回上一版。
+
+## 上線前檢查清單
+
+- [ ] 評估集通過率達到你訂的標準，而且有記錄
+- [ ] 安全設計完成：最小權限、人工確認、輸入和輸出的防護（[第 14 站](../safety-cost/)）
+- [ ] 步數、token、花費都有上限，帳號也設了每月上限
+- [ ] 每個請求都有 `request_id` 和完整的 trace
+- [ ] 模型名稱寫死，prompt 有版本號
+- [ ] 錯誤時有友善的訊息
+- [ ] 有地方收集使用者回饋
+- [ ] log 裡的個人資料有處理，`logs/` 沒有被 commit
+
+:::note[實務連結]
+你會發現這一站很多東西跟資料工程很像：log 就是事件資料表、監控就是每天的指標報表、評估集就是資料品質檢查。懂資料的人做 AI 系統的維運有很大的優勢，這也是很好的面試題材。
+:::
+
+## 常見錯誤
+
+- **用「最新版」的模型名稱。** 哪天模型自動換了，結果跟著變，你卻不知道為什麼。
+- **只記最終答案，不記過程。** 出錯時只知道「它答錯了」，不知道錯在哪一步。
+- **log 裡有個人資料或密碼。** log 也是資料，要遵守同樣的保護規則。
+- **上線後就不再看評估集。** 真實的問題會一直出現新類型，評估集要跟著長大。
+- **沒有回饋管道。** 使用者遇到錯誤只會默默不用，你永遠不知道。
+
+## 練習題
+
+**題 1.** 你發現從上週三開始，平均步數從 3.2 變成 5.8，但成功率沒變。你會怎麼查？
+
+<details>
+<summary>參考解答</summary>
+
+1. 先看 trace 裡的 `model` 和 `prompt_version`，上週三有沒有改過什麼。
+2. 用 SQL 找出步數變多的請求，看是哪個工具的錯誤變多了。例如 `run_sql` 一直報「no such column」，可能是資料表的欄位名稱改了，但工具說明或 Skill 還是舊的。
+3. 修正後跑評估集，確認平均步數回到原本的水準。
+
+成功率沒變不代表沒問題：步數變多代表更慢、更貴，而且離出錯只差一步。
+
+</details>
+
+**題 2.** 寫一段 DuckDB SQL，找出每個 `prompt_version` 的請求數、平均花費秒數和 👎 比例。假設回饋存在 `logs/feedback.jsonl`，欄位是 `request_id` 和 `thumb`（`up` 或 `down`）。
+
+<details>
+<summary>參考解答</summary>
+
+```sql
+SELECT
+    t.prompt_version,
+    COUNT(*)                                              AS requests,
+    ROUND(AVG(t.seconds), 1)                              AS avg_seconds,
+    ROUND(AVG(CASE WHEN f.thumb = 'down' THEN 1.0 ELSE 0 END), 3) AS down_rate
+FROM read_json_auto('logs/traces.jsonl') AS t
+LEFT JOIN read_json_auto('logs/feedback.jsonl') AS f
+       ON f.request_id = t.request_id
+GROUP BY t.prompt_version
+ORDER BY t.prompt_version;
+```
+
+用 `LEFT JOIN` 是因為大部分請求沒有回饋。嚴格來說，👎 比例應該只算「有回饋的請求」，可以想想看要怎麼改。
+
+</details>
+
+<Checklist
+	id="agent-production"
+	items={[
+		'跑起 <code>s15_server.py</code>，用 curl 問一題，拿到 <code>request_id</code>',
+		'用 <code>request_id</code> 在 <code>logs/traces.jsonl</code> 找到這次的完整紀錄',
+		'問 10 題之後，用 DuckDB 跑監控查詢，看成功率、平均秒數和工具錯誤率',
+		'在 trace 裡加上 <code>model</code> 和 <code>prompt_version</code>，改一次 prompt 後比較前後的指標',
+		'對照上線前檢查清單，寫下你的 Agent 還缺哪幾項',
+	]}
+/>
+
+<Quiz
+	id="agent-production"
+	questions={[
+		{ q: '為什麼程式裡要寫死完整的模型名稱？', options: ['比較快', '避免模型自動更換、結果跟著改變，你卻不知道原因', 'API 規定的'], answer: 1, explain: '換模型是一次重要的變更，應該是你主動決定、先跑過評估集，而不是自動發生。' },
+		{ q: '使用者說「它昨天答錯了」，最快找到原因的方法是？', options: ['請使用者再問一次', '用 request_id 找到那次的 trace，看每一步做了什麼', '換一個模型'], answer: 1, explain: '有完整的 trace，就能看到它查了什麼、哪一步出錯，而不是用猜的。' },
+		{ q: '上線後，評估集應該怎麼處理？', options: ['不用再動了', '持續把真實使用者答錯的問題加進去', '刪掉一半以加快速度'], answer: 1, explain: '真實的問題會一直出現新類型。評估集跟著長大，才能防止同樣的錯誤再發生。' },
+		{ q: '成功率沒變，但平均步數突然從 3 步變成 6 步，代表？', options: ['沒事，不用理會', '可能有東西變了（prompt、資料、模型），需要用 trace 調查', '模型變聰明了'], answer: 1, explain: '步數變多代表更慢、更貴，通常是工具說明和實際資料對不上，或某個變更造成的。' },
+	]}
+/>

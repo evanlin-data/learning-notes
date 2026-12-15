@@ -7,7 +7,9 @@ import Quiz from '../../../components/Quiz.astro';
 import Checklist from '../../../components/Checklist.astro';
 import Diagram from '../../../components/Diagram.astro';
 
-**第 9 週前半**，約 3–4 小時。
+**第 11 週前半**，約 3–4 小時。
+
+<small>內容最後核對官方文件：2026 年 12 月</small>
 
 :::note[本站目標]
 知道當資料「太多、放不進 context」時有哪些做法，理解 RAG 的原理，並做出一個會附上出處的迷你 RAG。
@@ -15,7 +17,7 @@ import Diagram from '../../../components/Diagram.astro';
 
 ## 三種讓 AI 知道你資料的方法
 
-從簡單到複雜，依資料量選擇。原則和[第 6 站](../workflows/)一樣：能用簡單的就不要用複雜的。
+從簡單到複雜，依資料量選擇。原則和[第 7 站](../workflows/)一樣：能用簡單的就不要用複雜的。
 
 1. **直接放進 prompt**：資料只有幾頁，例如 10 條指標定義。最簡單，通常也最準。
 2. **放在檔案裡讓 Agent 按需讀取**：例如 Skill 的附檔，或給它一個 `read_file` 工具。資料幾十份文件時好用。
@@ -56,8 +58,8 @@ import Diagram from '../../../components/Diagram.astro';
 
 先用最陽春的關鍵字版本體會流程，懂了再換成 embedding。
 
-```python title="s9_mini_rag.py"
-from llm import ask          # 第 6 站寫的小函式
+```python title="s11_mini_rag.py"
+from llm import ask          # 第 7 站寫的小函式
 
 DOCS = [
     {"id": "metrics.md#淨營收", "keys": ["淨營收", "營收", "退款"],
@@ -101,10 +103,10 @@ print(answer("這個活動划算嗎？ROI 怎麼算？"))
 pip install chromadb sentence-transformers
 ```
 
-```python title="s9_vector_rag.py"
+```python title="s11_vector_rag.py"
 import chromadb
 from chromadb.utils import embedding_functions
-from s9_mini_rag import DOCS
+from s11_mini_rag import DOCS
 
 # 預設的 embedding 模型以英文為主，中文文件建議換成多語言模型
 ef = embedding_functions.SentenceTransformerEmbeddingFunction(
@@ -145,7 +147,7 @@ RAG 出錯通常是兩種情況，要分開檢查：
 1. **沒搜到對的段落**（搜尋的問題）：答案在文件裡，但搜尋結果沒包含它。
 2. **搜到了但答錯**（生成的問題）：段落是對的，AI 卻理解錯或沒用上。
 
-做法是準備 10 到 20 個問題，每題寫下「應該要搜到哪一段」。先只檢查搜尋結果，搜尋夠準了，再看最終回答。[第 11 站](../evals/)會教你把這套做成自動化的評估。
+做法是準備 10 到 20 個問題，每題寫下「應該要搜到哪一段」。先只檢查搜尋結果，搜尋夠準了，再看最終回答。[第 13 站](../evals/)會教你把這套做成自動化的評估。
 
 :::note[實務連結]
 很多公司內部的「問文件機器人」就是 RAG。它最常見的問題不是模型不夠聰明，而是**文件本身寫得不清楚、過時、互相矛盾**。整理好文件，往往比調整 RAG 更有效。
@@ -185,9 +187,9 @@ RAG 出錯通常是兩種情況，要分開檢查：
 <Checklist
 	id="agent-s7"
 	items={[
-		'跑 <code>s9_mini_rag.py</code>，確認回答有附上 [id] 出處',
+		'跑 <code>s11_mini_rag.py</code>，確認回答有附上 [id] 出處',
 		'問「net revenue 怎麼算？」，觀察關鍵字搜尋失敗，理解為什麼需要 embedding',
-		'安裝 chromadb，跑 <code>s9_vector_rag.py</code>，再問一次 net revenue',
+		'安裝 chromadb，跑 <code>s11_vector_rag.py</code>，再問一次 net revenue',
 		'把 <code>search_docs</code> 做成工具接上第 5 站的 Agent，問一題需要「先查口徑、再查數據」的問題',
 		'寫 5 個問題和「應該搜到哪一段」，檢查搜尋結果是否正確',
 	]}

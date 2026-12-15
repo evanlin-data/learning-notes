@@ -11,7 +11,7 @@
 | Git & GitHub | Git & GitHub 從零開始 | 入門 |
 | Git & GitHub | GitHub Git Guides 重點整理 | 複習 |
 | SQL | SQL 從零到實戰（12 章＋練習資料集＋Databricks 延伸） | 入門到實務 |
-| AI 與 Agent | AI Agent 學習路線（16 站，12 週） | 進階 |
+| AI 與 Agent | AI Agent 學習路線（19 站，14 週） | 進階 |
 
 每篇都有圖解、可一鍵複製的指令、進度清單和小測驗；SQL 教學還能直接在網頁上執行 SQL。進度只存在讀者自己的瀏覽器裡，不會上傳。
 

@@ -33,9 +33,9 @@ interface Props {
 
 const AGENT_LINES: Line[] = [
 	{ key: 'base', color: '#0E8A8C', label: '基礎線：理解 AI、會用程式呼叫' },
-	{ key: 'core', color: '#3F4FC0', label: '核心線：工具、迴圈與流程設計' },
+	{ key: 'core', color: '#3F4FC0', label: '核心線：工具、迴圈、寫程式、流程與規劃' },
 	{ key: 'eco', color: '#6B4FA0', label: '生態線：MCP、Skills、RAG 與記憶' },
-	{ key: 'adv', color: '#C98A12', label: '上線線：評估、安全、成本與多 Agent' },
+	{ key: 'adv', color: '#C98A12', label: '上線線：評估、安全、成本、監控與多 Agent' },
 	{ key: 'end', color: '#B8325A', label: '終點：作品集專案與複習' },
 ];
 // key 沿用舊版 10 站的 checklist id（agent-s0～s9），讀者原本的進度不會不見
@@ -46,16 +46,19 @@ const AGENT_STATIONS: Station[] = [
 	{ n: 3, title: '結構化輸出與錯誤處理', week: '第 3 週', slug: 'structured-output', line: 'base', items: 5, key: 'agent-structured' },
 	{ n: 4, title: 'Tool Use：給 AI 一雙手', week: '第 4 週', slug: 'tool-use', line: 'core', items: 5, key: 'agent-s3' },
 	{ n: 5, title: 'Agent Loop：第一個 Agent', week: '第 5 週', slug: 'agent-loop', line: 'core', items: 5, key: 'agent-s4' },
-	{ n: 6, title: 'Workflow 模式：不一定要 Agent', week: '第 6 週', slug: 'workflows', line: 'core', items: 5, key: 'agent-workflows' },
-	{ n: 7, title: 'MCP：AI 世界的 USB-C', week: '第 7 週', slug: 'mcp', line: 'eco', items: 5, key: 'agent-s5' },
-	{ n: 8, title: 'Skills 與 Claude Code', week: '第 8 週', slug: 'skills', line: 'eco', items: 5, key: 'agent-s6' },
-	{ n: 9, title: 'RAG：讓 Agent 查文件', week: '第 9 週', slug: 'rag', line: 'eco', items: 5, key: 'agent-s7' },
-	{ n: 10, title: '記憶與 Context Engineering', week: '第 9 週', slug: 'memory-context', line: 'eco', items: 4, key: 'agent-memory' },
-	{ n: 11, title: '評估：證明它答得對', week: '第 10 週', slug: 'evals', line: 'adv', items: 5, key: 'agent-s8' },
-	{ n: 12, title: '安全與成本', week: '第 10 週', slug: 'safety-cost', line: 'adv', items: 5, key: 'agent-safety' },
-	{ n: 13, title: '多 Agent 與 Agent SDK', week: '第 11 週', slug: 'multi-agent', line: 'adv', items: 5, key: 'agent-multi' },
-	{ n: 14, title: '畢業專案：Campaign 分析 Agent', week: '第 12 週', slug: 'capstone', line: 'end', items: 7, key: 'agent-s9' },
-	{ n: 15, title: '總結、名詞速查與面試題', week: '複習', slug: 'wrap-up', line: 'end', items: 3, key: 'agent-wrap' },
+	{ n: 6, title: '讓 Agent 寫程式並執行', week: '第 6 週', slug: 'code-execution', line: 'core', items: 5, key: 'agent-code' },
+	{ n: 7, title: 'Workflow 模式：不一定要 Agent', week: '第 7 週', slug: 'workflows', line: 'core', items: 5, key: 'agent-workflows' },
+	{ n: 8, title: '規劃：先想好再動手', week: '第 8 週', slug: 'planning', line: 'core', items: 5, key: 'agent-planning' },
+	{ n: 9, title: 'MCP：AI 世界的 USB-C', week: '第 9 週', slug: 'mcp', line: 'eco', items: 5, key: 'agent-s5' },
+	{ n: 10, title: 'Skills 與 Claude Code', week: '第 10 週', slug: 'skills', line: 'eco', items: 5, key: 'agent-s6' },
+	{ n: 11, title: 'RAG：讓 Agent 查文件', week: '第 11 週', slug: 'rag', line: 'eco', items: 5, key: 'agent-s7' },
+	{ n: 12, title: '記憶與 Context Engineering', week: '第 11 週', slug: 'memory-context', line: 'eco', items: 4, key: 'agent-memory' },
+	{ n: 13, title: '評估：證明它答得對', week: '第 12 週', slug: 'evals', line: 'adv', items: 5, key: 'agent-s8' },
+	{ n: 14, title: '安全與成本', week: '第 12 週', slug: 'safety-cost', line: 'adv', items: 5, key: 'agent-safety' },
+	{ n: 15, title: '上線與監控', week: '第 13 週', slug: 'production', line: 'adv', items: 5, key: 'agent-production' },
+	{ n: 16, title: '多 Agent 與 Agent SDK', week: '第 13 週', slug: 'multi-agent', line: 'adv', items: 5, key: 'agent-multi' },
+	{ n: 17, title: '畢業專案：Campaign 分析 Agent', week: '第 14 週', slug: 'capstone', line: 'end', items: 7, key: 'agent-s9' },
+	{ n: 18, title: '總結、名詞速查與面試題', week: '複習', slug: 'wrap-up', line: 'end', items: 3, key: 'agent-wrap' },
 ];
 
 const { stations = AGENT_STATIONS, lines = AGENT_LINES, prefix = 'agent-s' } = Astro.props;

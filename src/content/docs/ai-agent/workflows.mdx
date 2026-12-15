@@ -7,7 +7,9 @@ import Quiz from '../../../components/Quiz.astro';
 import Checklist from '../../../components/Checklist.astro';
 import Diagram from '../../../components/Diagram.astro';
 
-**第 6 週**，約 6 小時。
+**第 7 週**，約 6 小時。
+
+<small>內容最後核對官方文件：2026 年 12 月</small>
 
 :::note[本站目標]
 認識五種常見的 workflow 模式，並能針對一個需求判斷：該用固定流程、會選路的流程，還是完整的 Agent。這是[第 0 站](../what-is-agent/)四個階梯裡「會設計」的核心能力。
@@ -50,7 +52,7 @@ def ask(prompt, system="你是電商平台的數據分析師，用繁體中文�
 
 **適合：** 步驟固定、可以拆開的任務。例如活動週報：撈數 → 寫摘要 → 翻成英文版。
 
-```python title="s6_chain.py"
+```python title="s7_chain.py"
 import json
 from db_tools import run_sql
 from llm import ask
@@ -84,7 +86,7 @@ print(ask(f"把下面的摘要濃縮成一句給主管看的結論：\n{summary}
 
 **適合：** 輸入種類很多、每種要不同處理的情況。例如分析需求的收件匣：有人問數字、有人要報表、有人問指標定義。
 
-```python title="s6_route.py"
+```python title="s7_route.py"
 from typing import Literal
 from pydantic import BaseModel
 from llm import client, MODEL, ask
@@ -126,7 +128,7 @@ print(handle("ROI 是怎麼算的？"))
 - **切分**：把大任務切成幾塊同時做，例如三個活動各自寫一段分析。
 - **投票**：同一件事問好幾次，取多數決，例如判斷一段文案有沒有違規。
 
-```python title="s6_parallel.py"
+```python title="s7_parallel.py"
 from concurrent.futures import ThreadPoolExecutor
 from db_tools import run_sql
 from llm import ask
@@ -152,7 +154,7 @@ print(ask("比較這三個活動的趨勢，指出最大的差異：\n" +
 
 **適合：** 事先不知道要拆成幾塊的任務。例如「幫我做一份第三季活動回顧」，主管可能決定拆成：營收趨勢、各活動 ROI、會員參與、建議。
 
-這個模式已經很接近 Agent，[第 13 站](../multi-agent/)會用 Agent SDK 的 subagent 實作它。
+這個模式已經很接近 Agent，[第 16 站](../multi-agent/)會用 Agent SDK 的 subagent 實作它。
 
 ## 模式五：自我檢查（Evaluator-optimizer）
 
@@ -160,7 +162,7 @@ print(ask("比較這三個活動的趨勢，指出最大的差異：\n" +
 
 **適合：** 有明確評分標準、而且修改確實會變好的任務。例如寫給主管的摘要：「每點都有數字嗎？有沒有超過字數？」
 
-```python title="s6_review.py"
+```python title="s7_review.py"
 from llm import ask
 
 CRITERIA = "1. 每一點都有具體數字 2. 每點不超過 40 字 3. 有提到至少一個風險"
@@ -222,7 +224,7 @@ print(draft)
 
 </details>
 
-**題 2.** 把 `s6_chain.py` 改成：如果任何一個活動的 ROI 是負的，就在摘要前面加上一行「⚠️ 有活動虧損」。這一步應該交給 AI 判斷，還是用程式判斷？
+**題 2.** 把 `s7_chain.py` 改成：如果任何一個活動的 ROI 是負的，就在摘要前面加上一行「⚠️ 有活動虧損」。這一步應該交給 AI 判斷，還是用程式判斷？
 
 <details>
 <summary>參考解答</summary>
@@ -240,10 +242,10 @@ print(prefix + summary)
 <Checklist
 	id="agent-workflows"
 	items={[
-		'跑通 <code>s6_chain.py</code>，故意把 prompt 改成會漏掉活動代碼，確認檢查關卡有擋下來',
-		'跑通 <code>s6_route.py</code>，用 8 個不同的問題測試分類是否正確',
-		'跑 <code>s6_parallel.py</code>，比較平行和一個一個跑的總時間',
-		'跑 <code>s6_review.py</code>，印出每一輪的評語，觀察摘要怎麼被改好',
+		'跑通 <code>s7_chain.py</code>，故意把 prompt 改成會漏掉活動代碼，確認檢查關卡有擋下來',
+		'跑通 <code>s7_route.py</code>，用 8 個不同的問題測試分類是否正確',
+		'跑 <code>s7_parallel.py</code>，比較平行和一個一個跑的總時間',
+		'跑 <code>s7_review.py</code>，印出每一輪的評語，觀察摘要怎麼被改好',
 		'挑一個你工作或生活中的需求，寫下它適合哪一種模式、為什麼',
 	]}
 />

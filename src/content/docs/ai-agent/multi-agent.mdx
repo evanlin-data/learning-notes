@@ -1,13 +1,15 @@
 ---
 title: 多 Agent 與 Agent SDK
-description: 什麼時候需要多個 Agent、它的代價是什麼，先親手做一個「主管分派」的子 Agent，再用 Claude Agent SDK 重寫你的 Agent，接上自己的 MCP server 和 subagent。
+description: 什麼時候需要多個 Agent、它的代價是什麼，先親手做一個「主管分派」的子 Agent，再用 Claude Agent SDK 重寫你的 Agent，接上自己的 MCP server 和 subagent，並認識 Agent 之間的溝通協定 A2A。
 ---
 
 import Quiz from '../../../components/Quiz.astro';
 import Checklist from '../../../components/Checklist.astro';
 import Diagram from '../../../components/Diagram.astro';
 
-**第 11 週**，約 6 小時。
+**第 13 週後半**，約 6 小時。
+
+<small>內容最後核對官方文件：2026 年 12 月</small>
 
 :::note[本站目標]
 判斷什麼時候值得把任務拆給多個 Agent，親手做出一個「主管分派」的子 Agent，並用 Claude Agent SDK 把你的 Agent 升級成有框架支援的版本。
@@ -33,13 +35,13 @@ import Diagram from '../../../components/Diagram.astro';
 - **更難除錯**：出錯時要追好幾條 trace。
 - **資訊會掉**：子 Agent 只看得到主管交代的那幾句話，主管沒講清楚，它就做錯。
 
-所以原則跟[第 6 站](../workflows/)一樣：**先用單一 Agent，真的遇到上面三個問題再拆。** 最常見值得拆的情況是：子任務需要讀大量資料、但只需要回傳一小段結論。
+所以原則跟[第 7 站](../workflows/)一樣：**先用單一 Agent，真的遇到上面三個問題再拆。** 最常見值得拆的情況是：子任務需要讀大量資料、但只需要回傳一小段結論。
 
 ## 親手做：把子 Agent 做成一個工具
 
 多 Agent 聽起來複雜，原理其實就是**把另一個 Agent 包成一個工具**。主管呼叫這個工具時，程式啟動一個全新的 Agent 去執行，跑完把答案當成工具結果交回來。
 
-```python title="s13_subagent.py"
+```python title="s16_subagent.py"
 import json
 from s5_agent import run_agent, client, MODEL
 
@@ -85,7 +87,7 @@ print(run_manager("幫我做一份三個活動的季度回顧：營收表現、�
 
 注意 system prompt 的第 2 點：**「分析師看不到這段對話」。** 這是多 Agent 最常出錯的地方，主管以為子 Agent 知道背景，其實它什麼都不知道。
 
-這個版本的子 Agent 是一個一個執行的。如果子任務彼此獨立，可以用第 6 站的 `ThreadPoolExecutor` 同時執行，總時間就是最慢的那一個。
+這個版本的子 Agent 是一個一個執行的。如果子任務彼此獨立，可以用第 7 站的 `ThreadPoolExecutor` 同時執行，總時間就是最慢的那一個。
 
 ## Claude Agent SDK：不用再自己寫迴圈
 
@@ -99,9 +101,9 @@ pip install claude-agent-sdk
 
 ### 接上你自己的 MCP server
 
-SDK 可以直接接上[第 7 站](../mcp/)寫的 `campaign_server.py`。你不用再寫任何工具說明，也不用寫迴圈：
+SDK 可以直接接上[第 9 站](../mcp/)寫的 `campaign_server.py`。你不用再寫任何工具說明，也不用寫迴圈：
 
-```python title="s13_sdk.py"
+```python title="s16_sdk.py"
 import asyncio
 from claude_agent_sdk import query, ClaudeAgentOptions, ResultMessage
 
@@ -109,7 +111,7 @@ options = ClaudeAgentOptions(
     system_prompt="你是電商平台的數據分析 Agent。所有數字都必須來自查詢結果。"
                   "淨營收 = 營收 - 退款；ROI = (淨營收 - 活動成本) / 活動成本。",
     mcp_servers={
-        "campaign": {                                      # 第 7 站的 MCP server
+        "campaign": {                                      # 第 9 站的 MCP server
             "command": "/完整路徑/ai-agent-lab/.venv/bin/python",
             "args": ["/完整路徑/ai-agent-lab/campaign_server.py"],
         }
@@ -134,7 +136,7 @@ asyncio.run(main())
 
 剛才手寫的「主管分派」，在 SDK 裡只要定義 `agents`：
 
-```python title="s13_sdk_agents.py"
+```python title="s16_sdk_agents.py"
 from claude_agent_sdk import AgentDefinition
 
 options = ClaudeAgentOptions(
@@ -159,12 +161,26 @@ options = ClaudeAgentOptions(
 Agent SDK 內建的工具包含讀寫檔案和執行終端機指令，權限比你手寫的 Agent 大很多。用 `allowed_tools` 只開放需要的工具，不要在重要的資料夾裡測試，並且務必設定 `max_turns` 和 `max_budget_usd`。
 :::
 
+## Agent 之間的溝通協定：A2A
+
+[第 9 站](../mcp/)的 MCP 解決的是「Agent 怎麼接上**工具**」。如果要讓**不同公司、不同框架做的 Agent** 互相合作，例如你的分析 Agent 把任務交給供應商的物流 Agent，就需要另一個標準。
+
+**A2A（Agent2Agent）協定**就是為了這件事。它最早由 Google 提出，後來捐給 Linux Foundation，由多家公司共同維護。每個 Agent 用一份「Agent Card」說明自己能做什麼、怎麼呼叫，其他 Agent 就能找到它、把任務交給它、追蹤任務進度。
+
+|  | MCP | A2A |
+|---|---|---|
+| 連接的是 | Agent ↔ 工具、資料 | Agent ↔ Agent |
+| 對方是 | 被動的工具，呼叫了就執行 | 有自主能力的 Agent，可能要多輪來回 |
+| 例子 | 查資料庫、讀檔案 | 把「安排出貨」交給物流公司的 Agent |
+
+兩者是互補的。對個人專案來說，先把 MCP 用熟就夠了；A2A 知道它在解決什麼問題即可，等真的需要跨系統的 Agent 合作時再深入。
+
 ## 什麼時候用哪一種？
 
 | 情況 | 建議 |
 |---|---|
 | 學習、想完全理解每一步 | 手寫（第 5 站） |
-| 需求固定、要穩定便宜 | Workflow（第 6 站） |
+| 需求固定、要穩定便宜 | Workflow（第 7 站） |
 | 要快速做出功能完整的 Agent | Agent SDK |
 | 子任務要讀大量資料、只需要結論 | 加上 subagent |
 | 子任務彼此獨立、想要快 | 平行執行的 subagent 或 workflow |
@@ -205,11 +221,11 @@ Agent SDK 內建的工具包含讀寫檔案和執行終端機指令，權限比�
 <Checklist
 	id="agent-multi"
 	items={[
-		'跑通 <code>s13_subagent.py</code>，觀察主管把問題拆成哪些子任務',
+		'跑通 <code>s16_subagent.py</code>，觀察主管把問題拆成哪些子任務',
 		'比較用主管分派和直接用第 5 站 Agent 回答同一題的 token 用量',
-		'安裝 Claude Agent SDK，跑通 <code>s13_sdk.py</code>，接上第 7 站的 MCP server',
+		'安裝 Claude Agent SDK，跑通 <code>s16_sdk.py</code>，接上第 9 站的 MCP server',
 		'加上 <code>analyst</code> subagent，確認子 Agent 只能用唯讀工具',
-		'用第 11 站的評估集比較手寫版和 SDK 版的通過率、步數和花費',
+		'用第 13 站的評估集比較手寫版和 SDK 版的通過率、步數和花費',
 	]}
 />
 

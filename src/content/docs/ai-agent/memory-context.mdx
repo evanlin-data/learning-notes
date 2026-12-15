@@ -7,7 +7,9 @@ import Quiz from '../../../components/Quiz.astro';
 import Checklist from '../../../components/Checklist.astro';
 import Diagram from '../../../components/Diagram.astro';
 
-**第 9 週後半**，約 3–4 小時。
+**第 11 週後半**，約 3–4 小時。
+
+<small>內容最後核對官方文件：2026 年 12 月</small>
 
 :::note[本站目標]
 讓 Agent 能跨對話記住重要的事，並在對話變長時主動整理 context，讓它跑得久、跑得準、又不會太貴。
@@ -37,7 +39,7 @@ import Diagram from '../../../components/Diagram.astro';
 
 對話超過一定長度時，把前面的內容請 AI 壓成一段摘要，用摘要取代原本的歷史。
 
-```python title="s10_compact.py"
+```python title="s12_compact.py"
 from llm import client, MODEL, ask
 
 def count_tokens(messages):
@@ -69,7 +71,7 @@ def compact(messages, keep_last=4):
 
 長期記憶是讓 Agent 把重要的事寫進檔案或資料庫，下次啟動時再讀回來。原理很樸素，最簡單的版本就是兩個工具：
 
-```python title="s10_memory.py"
+```python title="s12_memory.py"
 from pathlib import Path
 from datetime import date
 
@@ -110,14 +112,14 @@ memory_tools = [
 | 技巧 | 做法 | 本路線哪裡用過 |
 |---|---|---|
 | **限制工具輸出** | 只回傳需要的欄位和列數，大結果先摘要 | 第 5 站 `run_sql` 只回 50 列 |
-| **按需載入** | 先只放目錄或說明，需要時才讀完整內容 | 第 8 站 Skill 的分層載入 |
+| **按需載入** | 先只放目錄或說明，需要時才讀完整內容 | 第 10 站 Skill 的分層載入 |
 | **摘要舊歷史** | 對話太長時壓成摘要 | 本站 `compact` |
 | **寫進外部記憶** | 重要的事寫進檔案，不要只留在對話裡 | 本站 `save_note` |
-| **用 subagent 隔離** | 髒活交給子 Agent，只把結論帶回主對話 | 第 13 站 |
+| **用 subagent 隔離** | 髒活交給子 Agent，只把結論帶回主對話 | 第 16 站 |
 
 這五個技巧的共同點是：**書桌上只放這一輪真正需要的東西。**
 
-另外，**放的位置**也有影響：長篇資料放在前面、問題放在最後，模型通常回答得比較好。每次都一樣的內容（system prompt、工具說明）放在最前面，還能搭配 prompt caching 省錢，[第 12 站](../safety-cost/)會說明。
+另外，**放的位置**也有影響：長篇資料放在前面、問題放在最後，模型通常回答得比較好。每次都一樣的內容（system prompt、工具說明）放在最前面，還能搭配 prompt caching 省錢，[第 14 站](../safety-cost/)會說明。
 
 ## 常見錯誤
 

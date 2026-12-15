@@ -1,0 +1,223 @@
+---
+title: 讓 Agent 寫程式並執行
+description: 給 Agent 一個「執行 Python」的工具，讓它自己用 pandas 算數、畫圖、驗證結果；認識自己架的執行環境和官方的程式執行工具，以及執行 AI 寫的程式時一定要注意的安全問題。
+---
+
+import Quiz from '../../../components/Quiz.astro';
+import Checklist from '../../../components/Checklist.astro';
+
+**第 6 週**，約 6 小時。
+
+<small>內容最後核對官方文件：2026 年 12 月</small>
+
+:::note[本站目標]
+讓 Agent 從「只會查資料」升級成「會寫程式分析資料」：自己寫 pandas 算數、畫圖，看到錯誤再修正。同時學會在安全的環境裡執行 AI 寫的程式。
+:::
+
+## 為什麼要讓 Agent 寫程式？
+
+[第 5 站](../agent-loop/)的 Agent 只能用 SQL。SQL 擅長篩選和彙總，但遇到這些需求就很吃力：
+
+- 算移動平均、成長率、相關係數這類統計
+- 畫一張趨勢圖
+- 讀一份 Excel 或 CSV 再跟資料庫的數字比對
+- 做一個簡單的預測或分群
+
+如果給 Agent 一個「執行 Python」的工具，這些事它都能自己寫程式完成。吳恩達的 Agentic AI 課程和 OpenAI 的 Agent 教學，都把**程式執行**列為最重要的工具之一，因為**一個能寫程式的工具，等於無數個工具**。
+
+更重要的是：[第 1 站](../llm-prompt/)說過，LLM 用腦袋算數會算錯。讓它寫程式來算，數字就是電腦算的，不是猜的。
+
+## 最重要的一件事：AI 寫的程式不能直接在你的電腦上亂跑
+
+AI 寫的程式可能有 bug、可能無窮迴圈、可能剛好刪掉檔案。如果資料裡藏著惡意指令（[第 14 站](../safety-cost/)會講的提示注入），它甚至可能被騙去寫出把資料送出去的程式。所以執行 AI 的程式之前，一定要有**隔離的環境**：
+
+| 做法 | 隔離程度 | 適合 |
+|---|---|---|
+| 獨立資料夾＋子程序＋逾時 | 低：只能防止跑太久、搞亂其他資料夾的「意外」 | 本站的練習，用假資料 |
+| Docker 容器、沒有網路 | 中：程式碰不到你電腦的其他東西 | 個人專案、作品集 |
+| 官方的程式執行工具（雲端沙箱） | 高：程式在 Anthropic 的隔離容器裡跑 | 不想自己管環境的時候 |
+
+本站先用第一種做法理解原理，再介紹官方工具。**真實資料或正式環境，至少要用第二種。**
+
+## 做法一：自己做一個 `run_python` 工具
+
+先把資料匯出成 CSV，放進一個專門給 Agent 用的資料夾：
+
+```python title="s6_prepare.py"
+import sqlite3, pandas as pd
+from pathlib import Path
+
+SANDBOX = Path(__file__).parent / "sandbox"
+SANDBOX.mkdir(exist_ok=True)
+
+con = sqlite3.connect("campaign_demo.db")
+for table in ["campaigns", "daily_metrics"]:
+    pd.read_sql(f"SELECT * FROM {table}", con).to_csv(SANDBOX / f"{table}.csv", index=False)
+print("已匯出到", SANDBOX)
+```
+
+接著寫工具：把 AI 寫的程式存成檔案，在 `sandbox/` 資料夾裡用另一個 Python 程序執行，限制時間，只把輸出的前幾千字交回去。
+
+```python title="code_tools.py"
+import os, subprocess, sys, uuid
+from pathlib import Path
+
+SANDBOX = Path(__file__).parent / "sandbox"
+
+def run_python(code: str) -> dict:
+    """在 sandbox 資料夾執行一段 Python，回傳印出的結果或錯誤"""
+    script = SANDBOX / f"_run_{uuid.uuid4().hex[:8]}.py"
+    script.write_text(code, encoding="utf-8")
+    try:
+        r = subprocess.run(
+            [sys.executable, "-I", script.name],
+            cwd=SANDBOX,                         # 只在 sandbox 資料夾裡跑
+            capture_output=True, text=True,
+            timeout=30,                          # 最多跑 30 秒
+            env={**{k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "TEMP") if k in os.environ},
+                 "MPLBACKEND": "Agg"},           # 只給必要的環境變數，API key 不會傳進去
+        )
+        out = {"stdout": r.stdout[-3000:], "stderr": r.stderr[-2000:], "exit_code": r.returncode}
+    except subprocess.TimeoutExpired:
+        out = {"error": "執行超過 30 秒，已中止。請把資料量縮小或改寫成更有效率的程式。"}
+    finally:
+        script.unlink(missing_ok=True)
+    return out
+
+code_tool = {
+    "name": "run_python",
+    "description": "在資料夾內執行 Python 程式並回傳 print 的輸出。資料夾裡有 campaigns.csv、"
+                   "daily_metrics.csv，可以用 pandas 讀取。需要計算、統計、畫圖時使用。"
+                   "一定要用 print 印出結果，否則看不到。畫圖請存成 PNG 檔，不要用 plt.show()。",
+    "input_schema": {"type": "object",
+                     "properties": {"code": {"type": "string", "description": "完整的 Python 程式"}},
+                     "required": ["code"]},
+}
+```
+
+幾個細節：
+
+- **`env`** 只給最少的環境變數，AI 寫的程式就讀不到你的 `ANTHROPIC_API_KEY`。
+- **`timeout`** 防止無窮迴圈。
+- **只回傳最後幾千字**，避免印出整張表塞爆 context（[第 12 站](../memory-context/)的原則）。
+- 錯誤訊息（`stderr`）一定要交回去，Agent 才能自己修正。
+
+## 接上 Agent
+
+把 `run_python` 加進第 5 站的 Agent，並在 system prompt 說明什麼時候用 SQL、什麼時候用 Python：
+
+```python title="s6_agent.py"
+from s5_agent import run_agent, tools, TOOL_FUNCS
+import s5_agent
+from code_tools import run_python, code_tool
+
+tools.append(code_tool)
+TOOL_FUNCS["run_python"] = run_python
+s5_agent.SYSTEM += """
+- 簡單的查詢和彙總用 run_sql；需要統計、比較趨勢、畫圖時用 run_python
+- run_python 的資料在 campaigns.csv 和 daily_metrics.csv
+- 計算結果一定要用程式算，不可以心算"""
+
+print(run_agent("比較三個活動每日營收的平均值和標準差，哪個活動最穩定？"
+                "畫一張三個活動每日營收的折線圖，存成 trend.png。"))
+```
+
+跑起來時觀察它的過程：通常會先寫一段程式看資料長什麼樣子（`df.head()`），再寫正式的計算。遇到錯誤，例如欄位名稱打錯，它會讀 `stderr` 自己修。這就是吳恩達說的「用程式執行做規劃」：**程式本身就是一份精確的計畫**。
+
+## 做法二：官方的程式執行工具
+
+Claude API 有一個內建的[程式執行工具](https://platform.claude.com/docs/en/agents-and-tools/tool-use/code-execution-tool)（code execution tool）。程式在 Anthropic 的雲端沙箱裡執行，你不用自己管環境，也不用寫迴圈：
+
+```python title="s6_server_tool.py"
+from dotenv import load_dotenv
+from anthropic import Anthropic
+
+load_dotenv()
+client = Anthropic()
+MODEL = "claude-sonnet-5-5"
+
+resp = client.messages.create(
+    model=MODEL, max_tokens=4000,
+    tools=[{"type": "code_execution_20250825", "name": "code_execution"}],
+    messages=[{"role": "user", "content":
+               "產生 1 到 100 的質數，計算它們的平均值和中位數，並說明你怎麼算的。"}],
+)
+for block in resp.content:
+    if block.type == "text":
+        print(block.text)
+```
+
+這種在 Anthropic 那邊執行的工具叫做**伺服器端工具**（server tool），跟你自己寫的工具不同：你不用執行任何東西，回應裡會直接包含執行過程和結果。沙箱裡已經裝好 pandas、numpy、matplotlib 等常用套件，但**沒有網路**；要分析自己的資料，需要先用 Files API 上傳檔案。
+
+|  | 自己做的 `run_python` | 官方程式執行工具 |
+|---|---|---|
+| 程式在哪裡跑 | 你的電腦 | Anthropic 的雲端沙箱 |
+| 能讀你的資料庫 | 可以（你決定） | 不行，要先上傳檔案 |
+| 安全性 | 要自己做隔離 | 已經隔離好 |
+| 費用 | 只有 token 費用 | token 費用加上沙箱使用時間，見官方價格頁 |
+
+同樣的，官方也有網頁搜尋（web search）、網頁讀取（web fetch）等伺服器端工具，用法類似。
+
+:::note[實務連結]
+很多公司的「AI 數據分析助理」，核心就是這一站：讓 AI 寫 SQL 撈資料、寫 Python 分析和畫圖，最後由人檢查結論。Claude 的聊天介面和 Claude Code 裡的分析功能，背後也是同樣的程式執行機制。
+:::
+
+## 常見錯誤
+
+- **直接用 `exec()` 在自己的程式裡執行 AI 的程式碼。** AI 的程式可以讀到你所有的變數，包括 API key。一定要用獨立的程序和資料夾。
+- **沒設逾時。** 一個 `while True` 就讓整個 Agent 卡住。
+- **忘了提醒它用 `print`。** 程式算完了，但什麼都沒印，Agent 就什麼都看不到。
+- **畫圖用 `plt.show()`。** 在沒有螢幕的環境會卡住或沒反應，要存成檔案。
+- **把整張表印出來。** 塞爆 context，也很貴。請它印摘要。
+- **用真實的公司資料練習。** 練習階段只用假資料，正式使用前一定要用容器隔離。
+
+## 練習題
+
+**題 1.** 問 Agent：「CP2026_09 的每日營收，跟前一天比的成長率是多少？找出成長率最高的三天。」它應該用 SQL 還是 Python？看看它實際選了哪一個。
+
+<details>
+<summary>參考解答</summary>
+
+兩種都做得到：SQL 可以用視窗函數 `LAG()`，Python 可以用 `pct_change()`。Agent 選哪一個取決於 system prompt 的說明。比較兩種的 trace：哪一種步驟比較少、比較不容易錯？這種「同一件事有好幾種工具能做」的情況，就是要在工具說明裡寫清楚分工的原因。
+
+</details>
+
+**題 2.** 下面這個工具有哪些安全問題？
+
+```python
+def run_python(code):
+    result = {}
+    exec(code, globals(), result)
+    return result
+```
+
+<details>
+<summary>參考解答</summary>
+
+1. 在同一個程序裡執行，AI 的程式能讀到 `globals()` 裡的所有東西，包括 client 和 API key。
+2. 沒有逾時，無窮迴圈會讓整個程式卡死。
+3. 沒有限制資料夾，程式可以讀寫你電腦上任何檔案。
+4. 出錯時會直接丟出例外，Agent 看不到錯誤訊息。
+
+</details>
+
+<Checklist
+	id="agent-code"
+	items={[
+		'跑 <code>s6_prepare.py</code>，確認 <code>sandbox/</code> 裡有兩個 CSV',
+		'單獨測試 <code>run_python</code>：一段正常的程式、一段會出錯的程式、一段 <code>while True</code>，確認三種結果都正確回傳',
+		'跑通 <code>s6_agent.py</code>，看 trace 裡它寫了哪些程式、有沒有自己修正錯誤',
+		'打開 <code>trend.png</code>，自己檢查圖和 Agent 說的結論是否一致',
+		'試用官方的程式執行工具 <code>s6_server_tool.py</code>，比較兩種做法的差別',
+	]}
+/>
+
+<Quiz
+	id="agent-code"
+	questions={[
+		{ q: '為什麼讓 Agent 寫程式來算數，比讓它直接回答好？', options: ['程式比較便宜', '數字是電腦算的，不是模型猜的，比較可靠', '模型不能回答數學問題'], answer: 1, explain: 'LLM 用「接下一個字」的方式算數，可能算錯。讓它寫程式、由電腦執行，結果才可靠。' },
+		{ q: '執行 AI 寫的程式時，下面哪一項最重要？', options: ['用最新版的 Python', '在隔離的環境執行，並設定逾時', '讓程式印出越多東西越好'], answer: 1, explain: 'AI 的程式可能有 bug、無窮迴圈，甚至被提示注入誘導做壞事。隔離和逾時是基本保護。' },
+		{ q: '官方的程式執行工具和自己寫的 run_python，最大的差別是？', options: ['官方工具在 Anthropic 的雲端沙箱執行，你不用自己執行或管環境', '官方工具不能執行 Python', '自己寫的比較安全'], answer: 0, explain: '官方工具是伺服器端工具，程式在雲端的隔離容器裡跑。代價是讀不到你本機的資料庫，要先上傳檔案。' },
+		{ q: 'run_python 只回傳輸出的最後 3,000 字，原因是？', options: ['API 規定的', '避免大量輸出塞爆 context、增加成本', '讓 Agent 看不到錯誤'], answer: 1, explain: '工具輸出也會放進書桌。限制輸出長度是 context engineering 的基本技巧。' },
+	]}
+/>

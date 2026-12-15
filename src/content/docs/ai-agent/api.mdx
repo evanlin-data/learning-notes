@@ -1,6 +1,6 @@
 ---
 title: 用程式叫 AI：API 入門
-description: 用 Python 呼叫 Claude API，看懂一次請求和回應的每個欄位、AI 怎麼「記得」上一句話、串流輸出，以及怎麼算出每次花了多少錢。
+description: 用 Python 呼叫 Claude API，看懂一次請求和回應的每個欄位、AI 怎麼「記得」上一句話、串流輸出、計算成本，以及讓模型先思考、讀圖片和 PDF。
 ---
 
 import Quiz from '../../../components/Quiz.astro';
@@ -8,6 +8,8 @@ import Checklist from '../../../components/Checklist.astro';
 import Diagram from '../../../components/Diagram.astro';
 
 **第 2 週**，約 5–6 小時。
+
+<small>內容最後核對官方文件：2026 年 12 月</small>
 
 :::note[本站目標]
 用 Python 呼叫 Claude API，理解「每次請求長什麼樣」以及「AI 怎麼記得上一句話」，並學會串流輸出和計算成本。這是從「使用者」變成「開發者」的那一步。
@@ -107,7 +109,7 @@ while True:
     print(f"  (這輪送出 {resp.usage.input_tokens} tokens)")
 ```
 
-跑跑看，你會發現每一輪的 input tokens 越來越多，因為歷史越堆越長。這就是[第 1 站](../llm-prompt/)講的「書桌越來越滿」，也是[第 10 站](../memory-context/)要處理的問題。
+跑跑看，你會發現每一輪的 input tokens 越來越多，因為歷史越堆越長。這就是[第 1 站](../llm-prompt/)講的「書桌越來越滿」，也是[第 12 站](../memory-context/)要處理的問題。
 
 `messages` 有兩個規則，違反了 API 會直接報錯：第一則一定是 `user`，而且 `user` 和 `assistant` 要輪流出現。
 
@@ -147,14 +149,62 @@ def cost_usd(usage):
 # 用法：print(f"這次花了 ${cost_usd(resp.usage):.5f}")
 ```
 
-上面的單價只是示範，請換成官方頁面上的數字。養成「每次都印出成本」的習慣，[第 12 站](../safety-cost/)講控制成本時會用到。
+上面的單價只是示範，請換成官方頁面上的數字。養成「每次都印出成本」的習慣，[第 14 站](../safety-cost/)講控制成本時會用到。
+
+## 讓模型先想再答：thinking
+
+遇到需要多步推理的問題，例如「這三個活動，扣掉成本之後哪個最划算？要考慮退款」，可以打開**思考（thinking）**功能。模型會先在內部推理，再寫出答案。
+
+```python title="s2_thinking.py"
+# 開頭的 import、client、MODEL 跟 s2_hello.py 一樣
+
+resp = client.messages.create(
+    model=MODEL,
+    max_tokens=4000,
+    thinking={"type": "adaptive"},        # 讓模型自己判斷要不要想、想多久
+    output_config={"effort": "medium"},   # 推理深度：low / medium / high
+    messages=[{"role": "user", "content": "活動 A 營收 100 萬、退款 30 萬、成本 5 萬；"
+               "活動 B 營收 80 萬、退款 10 萬、成本 12 萬。哪個 ROI 比較高？"}],
+)
+for block in resp.content:
+    print(block.type, ":", getattr(block, "thinking", None) or getattr(block, "text", ""))
+```
+
+回應裡會多出 `thinking` 區塊（推理過程的摘要），接著才是 `text` 區塊（答案）。幾個重點：
+
+- **`effort` 決定想多深。** 越高越準，但越慢、越貴（思考的內容也算輸出 token）。簡單的分類、抽取用 `low` 就夠了。
+- **不是每個問題都需要。** 查一個數字、翻譯一段話，打開思考只是浪費。
+- **舊版教學的寫法。** 網路上常見 `thinking={"type": "enabled", "budget_tokens": 10000}`，那是舊模型的寫法，新模型會回傳 400 錯誤。以[官方文件](https://platform.claude.com/docs/en/build-with-claude/thinking)為準。
+
+## 不只是文字：讀圖片和 PDF
+
+Claude 也能讀圖片和 PDF。分析師很常用到：讀一張別人貼的圖表截圖、讀一份 PDF 格式的活動企劃書。
+
+```python title="s2_vision.py"
+import base64
+# 開頭的 import、client、MODEL 跟 s2_hello.py 一樣
+
+with open("sales_chart.png", "rb") as f:
+    img = base64.standard_b64encode(f.read()).decode()
+
+resp = client.messages.create(
+    model=MODEL, max_tokens=800,
+    messages=[{"role": "user", "content": [
+        {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": img}},
+        {"type": "text", "text": "這張圖的趨勢是什麼？有沒有異常的地方？"},
+    ]}],
+)
+print(resp.content[0].text)
+```
+
+PDF 的寫法幾乎一樣，把 `image` 換成 `document`、`media_type` 換成 `application/pdf`。注意兩件事：圖片和 PDF 會用掉不少 token；**從圖表「讀」出來的數字是估計值**，需要精確數字時，還是要拿原始資料。
 
 ## 常見錯誤
 
 - **`AuthenticationError`**：API key 沒讀到。檢查 `.env` 檔名、內容有沒有多空白、程式有沒有先呼叫 `load_dotenv()`。
 - **`content[0].text` 報錯**：之後回應裡可能有工具呼叫或其他類型的區塊，第一塊不一定是文字。保險的寫法是把所有 `type == "text"` 的區塊接起來。
 - **答案被切斷**：`stop_reason` 是 `max_tokens`，把 `max_tokens` 調高。
-- **對話越聊越慢、越貴**：因為每次都送整段歷史，這是正常的，第 10 站會教你怎麼整理。
+- **對話越聊越慢、越貴**：因為每次都送整段歷史，這是正常的，第 12 站會教你怎麼整理。
 - **忘了把 AI 的回答加回 `messages`**：下一輪它就不知道自己上一句說了什麼。
 
 ## 練習題
@@ -226,6 +276,6 @@ for r in results:
 		{ q: '為什麼聊天時 AI 好像記得你上一句說了什麼？', options: ['因為程式每次都把整段對話歷史重新送給它', '因為模型會自動把對話存在雲端大腦裡', '因為 API key 綁定了你的記憶'], answer: 0, explain: '模型本身是無狀態的，「記憶」由你的程式負責保管和重送。理解這點，你就理解了為什麼對話越長越貴、越慢。' },
 		{ q: '回應的 stop_reason 是 max_tokens，代表什麼？', options: ['正常講完', '寫到長度上限被切斷，答案可能不完整', '模型想使用工具'], answer: 1, explain: '看到 max_tokens 就要調高上限，或請它寫短一點。正常講完是 end_turn。' },
 		{ q: '串流輸出主要改善的是什麼？', options: ['讓費用變便宜', '讓使用者更快看到第一個字', '讓答案更準確'], answer: 1, explain: '串流的總時間和費用都差不多，改善的是等待的感受。背景批次處理不需要串流。' },
-		{ q: '一樣的問題，對話歷史越長，每次呼叫會？', options: ['越便宜，因為模型已經熟悉內容', '一樣貴', '越貴，因為每次都重送整段歷史，input tokens 變多'], answer: 2, explain: '每次呼叫都要付整段歷史的 input tokens。第 10 站會教你怎麼整理歷史，第 12 站會教你用 prompt caching 省錢。' },
+		{ q: '一樣的問題，對話歷史越長，每次呼叫會？', options: ['越便宜，因為模型已經熟悉內容', '一樣貴', '越貴，因為每次都重送整段歷史，input tokens 變多'], answer: 2, explain: '每次呼叫都要付整段歷史的 input tokens。第 12 站會教你怎麼整理歷史，第 14 站會教你用 prompt caching 省錢。' },
 	]}
 />

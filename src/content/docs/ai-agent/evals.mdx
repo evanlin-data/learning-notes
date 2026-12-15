@@ -1,13 +1,15 @@
 ---
 title: 評估：證明你的 Agent 答得對
-description: 用評估集證明 Agent 答得對：設計題目、用 SQL 算出正解、檢查過程、用 LLM 評分文字題，並在每次修改後比較前後的結果。
+description: 用評估集證明 Agent 答得對：設計題目、用 SQL 算出正解、檢查過程、用 LLM 評分文字題、做錯誤分析，並在每次修改後比較前後的結果。
 ---
 
 import Quiz from '../../../components/Quiz.astro';
 import Checklist from '../../../components/Checklist.astro';
 import Diagram from '../../../components/Diagram.astro';
 
-**第 10 週前半**，約 4 小時。這一站最能拉開你和其他求職者的距離。
+**第 12 週前半**，約 4 小時。這一站最能拉開你和其他求職者的距離。
+
+<small>內容最後核對官方文件：2026 年 12 月</small>
 
 :::note[本站目標]
 能用數據證明你的 Agent「答得對」，並在每次修改 prompt 或工具之後，知道它是變好還是變壞。
@@ -52,7 +54,7 @@ AI 的輸出每次可能不同。你改了一行 prompt，可能修好了 A 問�
 
 這支程式用到[第 5 站](../agent-loop/)加強版的 `run_agent` 和 `TRACE`。
 
-```python title="s11_eval.py"
+```python title="s13_eval.py"
 import re, json, time
 from s5_agent import run_agent, TRACE
 from db_tools import run_sql
@@ -109,7 +111,7 @@ with open(f"eval_{time.strftime('%m%d_%H%M')}.json", "w", encoding="utf-8") as f
 
 「報告寫得清不清楚」這種題目沒辦法用程式比對。做法是請另一個 LLM 依照你訂的**評分標準**打分，這叫 LLM-as-judge。
 
-```python title="s11_judge.py"
+```python title="s13_judge.py"
 from typing import Literal
 from pydantic import BaseModel
 from llm import client, MODEL
@@ -137,6 +139,37 @@ def judge(report, source_data):
 - **把標準拆成具體的是非題**，不要只問「這份報告好不好，1 到 10 分」。
 - **給評審原始資料**，它才能判斷有沒有亂編數字。
 - **自己抽查**：挑 10 份，自己也評一次，看你跟評審的判斷一不一致。不一致的話，先修評分標準，再相信評審。
+
+## 錯誤分析：先找出是哪個環節錯
+
+吳恩達在 Agentic AI 課程裡特別強調：**改進 Agent 之前，先做錯誤分析。** 不要看到答錯就改 prompt，而是先把所有 FAIL 的題目分類，看看是哪個環節出錯最多：
+
+| 題目 | 選錯工具 | SQL 寫錯 | 口徑錯 | 數字抄錯 | 結論錯 |
+|---|---|---|---|---|---|
+| CB2026_08 參與人數 |  |  | ✓ |  |  |
+| 九月前兩週營收 |  | ✓ |  |  |  |
+| 哪個活動 ROI 最高 |  |  | ✓ |  | ✓ |
+| LD2026_10 成本 |  |  |  | ✓ |  |
+| **合計** | 0 | 1 | 2 | 1 | 1 |
+
+這張表告訴你：**口徑錯最多**，所以先把口徑寫進 Skill 或做成專用工具，效果最大。如果不做分類，你可能花一整天調整「寫結論」的 prompt，結果只修好一題。
+
+### 只評估一個環節
+
+找出問題環節之後，可以針對那個環節單獨做評估，不用每次都跑完整的 Agent。例如 SQL 一直寫錯，就做一組「問題 → 正確的 SQL 結果」，只測試「寫 SQL」這一步：
+
+```python
+from llm import ask                       # 第 7 站的小函式
+from db_tools import get_schema, run_sql
+
+# 只測寫 SQL：給 schema 和問題，請模型直接回傳一段 SQL，執行後跟正解比對
+def eval_sql_step(question, truth_sql):
+    sql = ask(f"根據以下 schema 寫一段 SQLite 查詢，只輸出 SQL。\n{get_schema()}\n問題：{question}")
+    got, want = run_sql(sql.strip("`").removeprefix("sql")), run_sql(truth_sql)
+    return got.get("rows") == want.get("rows")
+```
+
+單一環節的評估跑得快、便宜，結果也更容易看懂。改好了，再跑一次完整的評估確認整體也變好了。
 
 ## 看 trace 找問題
 
@@ -202,7 +235,7 @@ SELECT ROUND(AVG(n), 1) FROM (
 		'把 <code>CASES</code> 擴充到至少 15 題，包含 ROI、跨活動比較、日期區間、陷阱題和「應該說不知道」的題目',
 		'跑一次評估並存下結果，記錄通過率和平均步數',
 		'針對 FAIL 的題目看 trace 找原因，只改一處，再跑一次並做出前後比較表',
-		'用 <code>s11_judge.py</code> 評一份 Agent 寫的報告，再自己評一次，比較是否一致',
+		'用 <code>s13_judge.py</code> 評一份 Agent 寫的報告，再自己評一次，比較是否一致',
 		'把評估結果的比較表寫進 <code>ai-agent-lab</code> 的 README',
 	]}
 />

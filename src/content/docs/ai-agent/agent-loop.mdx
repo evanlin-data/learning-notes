@@ -9,6 +9,8 @@ import Diagram from '../../../components/Diagram.astro';
 
 **第 5 週**，約 7 小時。
 
+<small>內容最後核對官方文件：2026 年 12 月</small>
+
 :::note[本站目標]
 把[第 4 站](../tool-use/)的「一次工具呼叫」變成「迴圈」，讓 AI 自己決定要查幾次、查什麼，直到答完為止。完成後，你就有一個會自己寫 SQL、自己查資料庫的分析 Agent。
 :::
@@ -65,7 +67,7 @@ print(f"建立完成：{len(rows)} 筆資料")
 
 ## 把資料庫工具獨立成一個檔案
 
-工具函式放在 `db_tools.py`，之後[第 7 站](../mcp/)的 MCP 會直接重複使用它。注意 `run_sql` 用的是**唯讀模式**開資料庫，而且只接受 SELECT——就算 AI 寫出 DELETE，也動不了資料。
+工具函式放在 `db_tools.py`，之後[第 9 站](../mcp/)的 MCP 會直接重複使用它。注意 `run_sql` 用的是**唯讀模式**開資料庫，而且只接受 SELECT——就算 AI 寫出 DELETE，也動不了資料。
 
 ```python title="db_tools.py"
 import sqlite3
@@ -218,7 +220,7 @@ def run_agent(question, max_steps=10, max_total_tokens=50_000):
     return "超過步數上限，已停止。"
 ```
 
-三個重點：**工具錯誤交回給 AI**、**兩道安全閥（步數和 token）**、**記下每一步的軌跡**。`run_agent` 的用法不變，跑完之後從 `TRACE` 讀出每一步。軌跡（trace）是之後[第 11 站](../evals/)評估和[第 12 站](../safety-cost/)算成本的原料。
+三個重點：**工具錯誤交回給 AI**、**兩道安全閥（步數和 token）**、**記下每一步的軌跡**。`run_agent` 的用法不變，跑完之後從 `TRACE` 讀出每一步。軌跡（trace）是之後[第 13 站](../evals/)評估和[第 14 站](../safety-cost/)算成本的原料。
 
 ## Agent 是怎麼「想」的？
 
@@ -272,7 +274,7 @@ tools.append({"name": "list_campaigns",
 <details>
 <summary>參考解答</summary>
 
-通常會變少。第一次它可能要先查幾筆資料、才理解每列的意思；給了資料顆粒度的說明後，它可以直接寫對 SQL。這就是[第 8 站](../skills/) Skills 的價值：把「理解資料」的知識寫下來，讓 Agent 不用每次重新摸索。
+通常會變少。第一次它可能要先查幾筆資料、才理解每列的意思；給了資料顆粒度的說明後，它可以直接寫對 SQL。這就是[第 10 站](../skills/) Skills 的價值：把「理解資料」的知識寫下來，讓 Agent 不用每次重新摸索。
 
 </details>
 

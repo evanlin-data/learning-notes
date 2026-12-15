@@ -6,7 +6,9 @@ description: 走完 AI Agent 路線之後可以往哪裡走、現階段可以先
 import Quiz from '../../../components/Quiz.astro';
 import Checklist from '../../../components/Checklist.astro';
 
-**第 12 週之後**，複習用，隨時回來查。
+**第 14 週之後**，複習用，隨時回來查。
+
+<small>內容最後核對官方文件：2026 年 12 月</small>
 
 ## 這套能力可以帶你去哪裡
 
@@ -32,10 +34,11 @@ import Checklist from '../../../components/Checklist.astro';
 |---|---|---|
 | LLM | 大型語言模型，Agent 的大腦 | [1](../llm-prompt/) |
 | Token | 模型讀寫的最小單位，也是計費單位 | [1](../llm-prompt/) |
-| Context window | 模型一次能看到的內容上限，大腦的書桌 | [1](../llm-prompt/)、[10](../memory-context/) |
+| Context window | 模型一次能看到的內容上限，大腦的書桌 | [1](../llm-prompt/)、[12](../memory-context/) |
 | Hallucination | 幻覺，一本正經地講錯 | [1](../llm-prompt/) |
 | System prompt | 對話前給 AI 的角色與規則設定 | [1](../llm-prompt/)、[2](../api/) |
 | Few-shot | 在 prompt 裡給幾個範例 | [1](../llm-prompt/) |
+| Thinking / effort | 讓模型先推理再回答；effort 決定想多深 | [2](../api/) |
 | API | 讓程式呼叫 AI 的介面 | [2](../api/) |
 | Streaming | 一邊產生一邊傳回，讓使用者更快看到第一個字 | [2](../api/) |
 | stop_reason | 模型停下來的原因：end_turn、max_tokens、tool_use… | [2](../api/) |
@@ -44,27 +47,35 @@ import Checklist from '../../../components/Checklist.astro';
 | Rate limit（429） | 短時間送太多請求被擋下，等一下再試 | [3](../structured-output/) |
 | Tool use / Function calling | AI 決定要呼叫哪個工具、傳什麼參數，由你的程式執行 | [4](../tool-use/) |
 | Agent loop / ReAct | 思考、行動、觀察的循環 | [5](../agent-loop/) |
-| Trace | Agent 每一步做了什麼的紀錄 | [5](../agent-loop/)、[11](../evals/) |
-| Workflow | 事先寫死步驟的 AI 流程 | [6](../workflows/) |
-| Routing / Chaining / Parallelization | 分流、串接、平行三種 workflow 模式 | [6](../workflows/) |
-| MCP | 工具接上 AI 應用的標準協定，USB-C | [7](../mcp/) |
-| Host / Server | MCP 中的 AI 應用端 / 工具提供端 | [7](../mcp/) |
-| Skill | 按需載入的做事方法與知識，SOP 手冊 | [8](../skills/) |
-| CLAUDE.md | 每次都會讀的專案說明 | [8](../skills/) |
-| Hook | 在特定事件一定會執行的腳本 | [8](../skills/) |
-| RAG | 先搜尋相關資料，再讓 AI 根據資料回答 | [9](../rag/) |
-| Embedding | 把文字轉成座標，意思相近就靠得近 | [9](../rag/) |
-| Chunking | 把長文件切成適合搜尋的小段 | [9](../rag/) |
-| Context engineering | 決定每一輪書桌上該放什麼 | [10](../memory-context/) |
-| Compaction | 把太長的對話歷史壓成摘要 | [10](../memory-context/) |
-| Eval set | 固定題目加正確答案，用來衡量 Agent 表現 | [11](../evals/) |
-| LLM-as-judge | 請另一個 LLM 依標準評分 | [11](../evals/) |
-| Prompt injection | 藏在資料裡、想劫持 AI 的惡意指令 | [12](../safety-cost/) |
-| Human-in-the-loop | 高風險動作執行前，先讓人確認 | [12](../safety-cost/) |
-| Prompt caching | 把重複的 prompt 開頭快取起來，降低成本 | [12](../safety-cost/) |
-| Subagent | 被派去處理子任務、有自己 context 的 Agent | [13](../multi-agent/) |
-| Orchestrator-workers | 主管分派任務、工人執行的模式 | [6](../workflows/)、[13](../multi-agent/) |
-| Agent SDK | 幫你處理迴圈、工具、權限的框架 | [13](../multi-agent/) |
+| Code execution | 讓 Agent 寫程式並在隔離環境執行 | [6](../code-execution/) |
+| Server tool | 在 Anthropic 那邊執行的內建工具，例如程式執行、網頁搜尋 | [6](../code-execution/) |
+| Trace | Agent 每一步做了什麼的紀錄 | [5](../agent-loop/)、[13](../evals/) |
+| Workflow | 事先寫死步驟的 AI 流程 | [7](../workflows/) |
+| Routing / Chaining / Parallelization | 分流、串接、平行三種 workflow 模式 | [7](../workflows/) |
+| Planning / Replanning | 先列出計畫再執行；做到一半依結果修改計畫 | [8](../planning/) |
+| MCP | 工具接上 AI 應用的標準協定，USB-C | [9](../mcp/) |
+| Host / Server | MCP 中的 AI 應用端 / 工具提供端 | [9](../mcp/) |
+| Skill | 按需載入的做事方法與知識，SOP 手冊 | [10](../skills/) |
+| CLAUDE.md | 每次都會讀的專案說明 | [10](../skills/) |
+| Hook | 在特定事件一定會執行的腳本 | [10](../skills/) |
+| RAG | 先搜尋相關資料，再讓 AI 根據資料回答 | [11](../rag/) |
+| Embedding | 把文字轉成座標，意思相近就靠得近 | [11](../rag/) |
+| Chunking | 把長文件切成適合搜尋的小段 | [11](../rag/) |
+| Context engineering | 決定每一輪書桌上該放什麼 | [12](../memory-context/) |
+| Compaction | 把太長的對話歷史壓成摘要 | [12](../memory-context/) |
+| Eval set | 固定題目加正確答案，用來衡量 Agent 表現 | [13](../evals/) |
+| LLM-as-judge | 請另一個 LLM 依標準評分 | [13](../evals/) |
+| Error analysis | 把失敗的題目依環節分類，找出最該先修的地方 | [13](../evals/) |
+| Prompt injection | 藏在資料裡、想劫持 AI 的惡意指令 | [14](../safety-cost/) |
+| Human-in-the-loop | 高風險動作執行前，先讓人確認 | [14](../safety-cost/) |
+| Prompt caching | 把重複的 prompt 開頭快取起來，降低成本 | [14](../safety-cost/) |
+| Guardrails | 在入口檢查問題、在出口檢查答案的防護 | [14](../safety-cost/) |
+| Tracing / span | 記錄一個請求裡每次模型和工具呼叫的時間、token、結果 | [15](../production/) |
+| Online evaluation | 上線後持續抽樣評分、收集使用者回饋 | [15](../production/) |
+| Subagent | 被派去處理子任務、有自己 context 的 Agent | [16](../multi-agent/) |
+| Orchestrator-workers | 主管分派任務、工人執行的模式 | [7](../workflows/)、[16](../multi-agent/) |
+| Agent SDK | 幫你處理迴圈、工具、權限的框架 | [16](../multi-agent/) |
+| A2A | 不同 Agent 之間互相溝通、交辦任務的協定 | [16](../multi-agent/) |
 
 ## 面試題與回答思路
 
@@ -120,7 +131,14 @@ Tool use 是 AI 呼叫工具的能力本身；MCP 是把工具標準化包裝的
 </details>
 
 <details>
-<summary>8. 介紹一下你的專案，遇到最難的問題是什麼？</summary>
+<summary>8. 你的 Agent 上線後，怎麼知道它表現好不好？</summary>
+
+每個請求都有 request_id 和完整的 trace，記下模型版本、prompt 版本、每一步的時間和 token。每天用 SQL 看成功率、回應時間、平均花費、工具錯誤率。使用者可以按 👍 / 👎，答錯的題目會加進評估集。換模型或改 prompt 之前，一定先跑評估集比較。
+
+</details>
+
+<details>
+<summary>9. 介紹一下你的專案，遇到最難的問題是什麼？</summary>
 
 用 2 分鐘講完：它解決什麼問題 → 架構（MCP server、Skill、評估集）→ 一個具體的困難和你怎麼解決 → 結果（評估通過率、每次花費）。困難的例子可以是：「Agent 一開始常常算錯參與人數，看 trace 發現它用 COUNT(*)，我把口徑寫進 Skill 並做成專用工具，這題就再也沒錯過。」
 
@@ -129,9 +147,9 @@ Tool use 是 AI 呼叫工具的能力本身；MCP 是把工具標準化包裝的
 <Checklist
 	id="agent-wrap"
 	items={[
-		'不看答案，用自己的話回答上面 8 題面試題，錄音或寫下來',
+		'不看答案，用自己的話回答上面 9 題面試題，錄音或寫下來',
 		'從名詞速查表挑 5 個你最不熟的，回到對應的站複習',
-		'寫一篇學習心得（可以放在這個網站），整理你這 12 週學到最重要的三件事',
+		'寫一篇學習心得（可以放在這個網站），整理你這 14 週學到最重要的三件事',
 	]}
 />
 

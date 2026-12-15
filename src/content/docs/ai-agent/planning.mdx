@@ -1,0 +1,226 @@
+---
+title: 規劃：先想好再動手
+description: 讓 Agent 在動手前先列出計畫、邊做邊更新計畫：先規劃再執行、重新規劃、待辦清單工具，以及讓人先審核計畫。適合步驟多、容易做到一半迷路的任務。
+---
+
+import Quiz from '../../../components/Quiz.astro';
+import Checklist from '../../../components/Checklist.astro';
+
+**第 8 週**，約 5 小時。
+
+<small>內容最後核對官方文件：2026 年 12 月</small>
+
+:::note[本站目標]
+理解 Agent 什麼時候需要「先規劃」，並實作三種做法：先規劃再執行、執行中重新規劃、用待辦清單讓 Agent 不迷路。這是 Microsoft 和吳恩達的 Agent 課程裡都獨立成一課的設計模式。
+:::
+
+## 為什麼需要規劃？
+
+[第 5 站](../agent-loop/)的 Agent 是「走一步看一步」：每一輪只決定下一步。簡單的問題沒問題，但遇到這種任務就容易出事：
+
+> 「幫我做一份第三季活動回顧：三個活動的營收、成本效益、參與人數變化，找出表現最差的活動並分析可能原因，最後給兩個改善建議。」
+
+走一步看一步的 Agent 常見的狀況：
+
+- **做到一半忘了還有什麼沒做**：查完營收和成本，就直接寫結論，漏掉參與人數。
+- **繞遠路**：同樣的資料查了好幾次。
+- **很難檢查**：你只能等它做完，才知道它的方向對不對。
+
+規劃的做法就是：**先列出計畫，再照計畫執行。** 就像你接到一個大需求時，會先寫一份分析大綱，跟主管確認過再開始撈數。
+
+## 做法一：先規劃再執行（Plan-and-execute）
+
+分成三個角色：**規劃者**列出步驟，**執行者**一步一步做，**整合者**把結果寫成報告。規劃用[第 3 站](../structured-output/)的結構化輸出，確保計畫是程式讀得懂的清單。
+
+```python title="s8_plan.py"
+from pydantic import BaseModel
+from llm import client, MODEL, ask             # 第 7 站的小函式
+from s5_agent import run_agent                 # 第 5 站的 Agent 當執行者
+
+class Step(BaseModel):
+    goal: str              # 這一步要回答什麼問題
+    done_when: str         # 做到什麼程度算完成
+
+class Plan(BaseModel):
+    steps: list[Step]
+
+def make_plan(task):
+    resp = client.messages.parse(
+        model=MODEL, max_tokens=1500,
+        system="你是資深分析師。把任務拆成 3 到 6 個步驟，每一步只做一件事、可以獨立查證。"
+               "資料庫有 campaigns 和 daily_metrics 兩張表。",
+        messages=[{"role": "user", "content": task}],
+        output_format=Plan,
+    )
+    return resp.parsed_output.steps
+
+task = "做一份三個活動的回顧：營收、成本效益、參與人數，找出表現最差的活動並提出兩個改善建議。"
+steps = make_plan(task)
+for i, s in enumerate(steps, 1):
+    print(f"{i}. {s.goal}（完成條件：{s.done_when}）")
+
+results = []
+for i, s in enumerate(steps, 1):
+    context = "\n".join(f"步驟 {j} 結果：{r}" for j, r in enumerate(results, 1))
+    answer = run_agent(f"整體任務：{task}\n已完成：\n{context}\n\n"
+                       f"現在只做這一步：{s.goal}\n完成條件：{s.done_when}")
+    results.append(answer)
+
+print(ask(f"根據以下各步驟結果，寫成給主管的回顧報告。\n任務：{task}\n" +
+          "\n".join(f"{i}. {r}" for i, r in enumerate(results, 1))))
+```
+
+這個做法有三個好處：計畫**看得到**（可以先印出來檢查）、每一步都**小而明確**（執行者比較不會出錯）、結構**固定**（比較好除錯和評估）。
+
+注意每一步交給執行者時，都要附上「整體任務」和「已完成的結果」。執行者每次都是新的對話，不給背景它就不知道前面做了什麼。
+
+## 做法二：邊做邊重新規劃（Replanning）
+
+計畫趕不上變化。例如第 2 步發現「LD2026_10 只有 20 天資料」，後面「比較三個活動的月營收」就需要改成比較日均營收。
+
+在每一步之後，讓規劃者看一下結果，決定計畫要不要調整：
+
+```python title="s8_replan.py（片段）"
+from typing import Literal
+
+class Review(BaseModel):
+    decision: Literal["continue", "revise", "finish"]
+    reason: str
+    new_steps: list[Step]          # decision 是 revise 時，用來取代剩下的步驟
+
+def review_plan(task, done, remaining):
+    resp = client.messages.parse(
+        model=MODEL, max_tokens=1500,
+        system="你負責檢查分析計畫。根據已完成的結果，判斷剩下的步驟是否還合理。"
+               "沒問題就 continue；需要調整就 revise 並給出新的剩餘步驟；任務已完成就 finish。",
+        messages=[{"role": "user", "content":
+                   f"任務：{task}\n已完成：{done}\n剩下的步驟：{[s.goal for s in remaining]}"}],
+        output_format=Review,
+    )
+    return resp.parsed_output
+
+# 在執行迴圈裡，每做完一步：
+# r = review_plan(task, results, steps[i:])
+# if r.decision == "finish": break
+# if r.decision == "revise": steps = steps[:i] + r.new_steps
+```
+
+重新規劃讓 Agent 更有彈性，代價是每一步多一次呼叫。記得設定**步數上限**，避免它一直改計畫、永遠做不完。
+
+## 做法三：待辦清單工具
+
+前兩種做法是「你的程式」管理計畫。另一種做法是給 Agent 一組**待辦清單工具**，讓它自己寫計畫、自己打勾。Claude Code 處理大任務時會列出待辦清單，就是這個概念。
+
+```python title="todo_tools.py"
+TODOS = []
+
+def write_todos(items: list[str]) -> dict:
+    """建立或重寫整份待辦清單"""
+    TODOS.clear()
+    TODOS.extend({"task": t, "done": False} for t in items)
+    return {"todos": TODOS}
+
+def check_todo(index: int) -> dict:
+    """把第 index 項（從 0 開始）標成完成"""
+    if not 0 <= index < len(TODOS):
+        return {"error": f"沒有第 {index} 項，目前共 {len(TODOS)} 項"}
+    TODOS[index]["done"] = True
+    left = [t["task"] for t in TODOS if not t["done"]]
+    return {"todos": TODOS, "remaining": left}
+
+todo_tools = [
+    {"name": "write_todos",
+     "description": "任務有三個步驟以上時，先用這個工具列出待辦清單。發現計畫需要調整時，重寫整份清單。",
+     "input_schema": {"type": "object",
+                      "properties": {"items": {"type": "array", "items": {"type": "string"}}},
+                      "required": ["items"]}},
+    {"name": "check_todo",
+     "description": "完成一項待辦後呼叫，回傳剩下還沒做的項目。全部完成前不要寫最終答案。",
+     "input_schema": {"type": "object",
+                      "properties": {"index": {"type": "integer"}},
+                      "required": ["index"]}},
+]
+```
+
+為什麼這招有效？因為每次 `check_todo` 都會把「剩下的項目」放回對話最新的位置。Agent 跑了很多步之後，最近的內容最不容易被忽略，它就不會忘記還有事沒做。這也是一種 [context engineering](../memory-context/)。
+
+## 讓人先審核計畫
+
+規劃還有一個很實用的好處：**可以在花錢、花時間之前，先讓人看一眼計畫。**
+
+```python
+for i, s in enumerate(steps, 1):
+    print(f"{i}. {s.goal}")
+if input("照這個計畫執行嗎？(y/N) ").lower() != "y":
+    raise SystemExit("已取消，請修改任務描述後再試。")
+```
+
+方向錯了，在計畫階段改只要幾秒；執行完才發現，可能已經跑了二十次查詢。這跟[第 14 站](../safety-cost/)的人工確認是同樣的精神，而且成本更低。
+
+## 什麼時候需要規劃？
+
+| 任務 | 建議 |
+|---|---|
+| 一兩步就能完成，例如「九月營收多少」 | 不用規劃，直接用 Agent |
+| 步驟固定，例如每週報表 | 不用規劃，用[第 7 站](../workflows/)的固定流程 |
+| 步驟多、事先大概知道要做哪些事 | 先規劃再執行 |
+| 步驟多、而且做到一半可能發現新狀況 | 規劃加上重新規劃，或待辦清單工具 |
+| 計算和資料處理很複雜 | 讓它寫程式（[第 6 站](../code-execution/)），程式本身就是精確的計畫 |
+
+跟[第 7 站](../workflows/)的「主管分派」比較：主管分派是把子任務交給**不同的** Agent 平行處理；規劃是**同一個** Agent（或同一套流程）照順序做。兩者可以結合，[第 16 站](../multi-agent/)會看到。
+
+## 常見錯誤
+
+- **計畫的步驟太大。** 「分析活動成效」不是一個步驟，是整個任務。每一步要小到可以獨立查證。
+- **執行者不知道前面做了什麼。** 每一步都要附上整體任務和前面的結果。
+- **重新規劃沒有上限。** Agent 可能一直改計畫，永遠做不完。
+- **簡單的問題也規劃。** 多花一次呼叫、多等幾秒，結果沒有更好。
+- **計畫只存在 Agent 的腦袋裡。** 沒有寫出來的計畫，你無法檢查，它自己也容易忘。
+
+## 練習題
+
+**題 1.** 把下面的任務拆成 3 到 5 個步驟，每一步寫出「完成條件」。
+
+> 「找出九月 CP2026_09 活動期間，營收最低的那一週，並分析可能的原因。」
+
+<details>
+<summary>參考解答</summary>
+
+1. 算出 CP2026_09 每週的營收。完成條件：有每一週的營收數字。
+2. 找出營收最低的那一週，算出它跟平均週營收差多少。完成條件：有週別和差距百分比。
+3. 比較這一週和其他週的參與人數、客單價、退款率。完成條件：三個指標都有數字。
+4. 根據差異最大的指標，提出一到兩個可能的原因，並說明還需要哪些資料才能確認。完成條件：原因有數字支持。
+
+第 4 步的「還需要哪些資料才能確認」很重要：Agent 只能看到資料庫裡的資料，例如那一週有沒有颱風它不會知道，要誠實說出來。
+
+</details>
+
+**題 2.** 你的 plan-and-execute 程式在第 3 步發現資料庫裡沒有十月的資料，但計畫的第 4 步是「比較九月和十月」。不用重新規劃的話，會發生什麼事？
+
+<details>
+<summary>參考解答</summary>
+
+執行者會照樣去做第 4 步，可能回報「查不到十月的資料」，也可能更糟：自己編一個數字。整合者再根據這些結果寫報告，報告裡就會出現錯誤或空洞的比較。這就是需要重新規劃的情況：在第 3 步之後，讓規劃者把第 4 步改成其他可行的比較，或直接在報告裡說明資料不足。
+
+</details>
+
+<Checklist
+	id="agent-planning"
+	items={[
+		'跑通 <code>s8_plan.py</code>，印出計畫並檢查步驟是否合理',
+		'比較同一個任務，用規劃版和直接丟給第 5 站 Agent 的結果：有沒有漏掉的部分？總共花了幾步？',
+		'加上重新規劃，設計一個「做到一半會發現新狀況」的任務測試它',
+		'把 <code>write_todos</code> 和 <code>check_todo</code> 接上 Agent，觀察它會不會在全部完成前就寫答案',
+		'加上「讓人先審核計畫」的步驟',
+	]}
+/>
+
+<Quiz
+	id="agent-planning"
+	questions={[
+		{ q: '下面哪個任務最需要先規劃？', options: ['九月 CP2026_09 的營收是多少？', '做一份三個活動的季度回顧，找出最差的活動、分析原因、給建議', '把這段文字翻成英文'], answer: 1, explain: '步驟多、容易漏做的任務才需要規劃。一兩步就能完成的問題，規劃只會多花時間和錢。' },
+		{ q: '先規劃再執行時，每一步交給執行者的內容應該包含？', options: ['只要這一步的目標', '整體任務、前面步驟的結果，以及這一步的目標和完成條件', '整份對話歷史和所有原始資料'], answer: 1, explain: '執行者每次都是新的對話，需要知道整體目的和前面的結論，但不需要所有原始資料。' },
+		{ q: '待辦清單工具為什麼能讓 Agent 不忘記還沒做的事？', options: ['因為清單會存在模型裡面', '每次打勾都會把「剩下的項目」放回對話最新的位置', '因為它會自動執行所有項目'], answer: 1, explain: '最近的內容最不容易被忽略。把剩下的事持續放在眼前，是一種 context engineering。' },
+		{ q: '讓人先審核計畫的主要好處是？', options: ['讓計畫比較長', '方向錯誤可以在花時間和錢之前就修正', '可以跳過評估'], answer: 1, explain: '在計畫階段改方向只要幾秒，執行完才發現就浪費了所有查詢。' },
+	]}
+/>
