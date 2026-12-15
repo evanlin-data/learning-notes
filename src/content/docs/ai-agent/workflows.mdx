@@ -1,0 +1,259 @@
+---
+title: Workflow 模式：不一定要 Agent
+description: 五種常見的固定流程模式：串接、分流、平行、主管分派、自我檢查。學會判斷什麼時候用固定流程就夠，什麼時候才需要 Agent。
+---
+
+import Quiz from '../../../components/Quiz.astro';
+import Checklist from '../../../components/Checklist.astro';
+import Diagram from '../../../components/Diagram.astro';
+
+**第 6 週**，約 6 小時。
+
+:::note[本站目標]
+認識五種常見的 workflow 模式，並能針對一個需求判斷：該用固定流程、會選路的流程，還是完整的 Agent。這是[第 0 站](../what-is-agent/)四個階梯裡「會設計」的核心能力。
+:::
+
+## Workflow 和 Agent 的差別
+
+上一站的 Agent 每一步都由 AI 自己決定。Workflow 則是**你事先把步驟寫好**，AI 只負責其中幾個步驟裡的工作，例如寫摘要、做分類。
+
+|  | Workflow（固定流程） | Agent（自主決策） |
+|---|---|---|
+| 步驟 | 由你事先寫死：查數 → 算指標 → 寫摘要 | 由 AI 每一步自己決定 |
+| 適合 | 每週固定格式的活動週報 | 「九月營收為什麼掉了？」這種路徑未知的探索 |
+| 優點 | 穩定、便宜、好除錯 | 彈性大，能處理沒預料到的問題 |
+| 缺點 | 遇到例外就卡住 | 較貴、較慢、結果較不穩定 |
+
+Anthropic 的文章〈[Building effective agents](https://www.anthropic.com/engineering/building-effective-agents)〉整理了幾種實務上最常見的模式。它的核心建議只有一句：**先找最簡單的解法，真的不夠時才增加複雜度。**
+
+<Diagram name="agent-workflows" caption="五種 workflow 模式。方框是 AI 呼叫，箭頭是你寫好的程式流程。" />
+
+下面的範例都沿用[第 5 站](../agent-loop/)的 `campaign_demo.db` 和 `db_tools.py`，並用一個小函式簡化呼叫：
+
+```python title="llm.py"
+from dotenv import load_dotenv
+from anthropic import Anthropic
+
+load_dotenv()
+client = Anthropic()
+MODEL = "claude-sonnet-5-5"
+
+def ask(prompt, system="你是電商平台的數據分析師，用繁體中文回答。", max_tokens=1000):
+    resp = client.messages.create(model=MODEL, max_tokens=max_tokens, system=system,
+                                  messages=[{"role": "user", "content": prompt}])
+    return "".join(b.text for b in resp.content if b.type == "text")
+```
+
+## 模式一：串接（Prompt chaining）
+
+把任務拆成固定的幾步，前一步的輸出是下一步的輸入。中間可以加上程式檢查，不合格就不往下走。
+
+**適合：** 步驟固定、可以拆開的任務。例如活動週報：撈數 → 寫摘要 → 翻成英文版。
+
+```python title="s6_chain.py"
+import json
+from db_tools import run_sql
+from llm import ask
+
+# 第 1 步：固定的 SQL，不讓 AI 寫，保證數字正確
+data = run_sql("""
+SELECT campaign_id,
+       ROUND(SUM(revenue_usd - refund_usd), 2) AS net_revenue,
+       ROUND(SUM(promo_cost_usd), 2)           AS cost,
+       COUNT(DISTINCT user_id)                 AS users
+FROM daily_metrics GROUP BY campaign_id
+""")
+
+# 第 2 步：AI 寫摘要
+summary = ask(f"根據 <data> 寫三點活動成效摘要，每點附數字。\n<data>{json.dumps(data)}</data>")
+
+# 檢查關卡：摘要裡一定要出現每個活動代碼，否則不往下走
+missing = [r[0] for r in data["rows"] if r[0] not in summary]
+if missing:
+    raise SystemExit(f"摘要漏掉了 {missing}，請檢查 prompt")
+
+# 第 3 步：把摘要改寫成給主管看的一句話
+print(ask(f"把下面的摘要濃縮成一句給主管看的結論：\n{summary}"))
+```
+
+注意第 1 步：**能用程式做的事，就不要交給 AI。** SQL 寫死，數字就一定對；AI 只負責它擅長的「寫」。
+
+## 模式二：分流（Routing）
+
+先讓 AI 判斷輸入屬於哪一類，再交給對應的處理方式。每一類可以用不同的 prompt，甚至不同大小的模型。
+
+**適合：** 輸入種類很多、每種要不同處理的情況。例如分析需求的收件匣：有人問數字、有人要報表、有人問指標定義。
+
+```python title="s6_route.py"
+from typing import Literal
+from pydantic import BaseModel
+from llm import client, MODEL, ask
+
+class Route(BaseModel):
+    kind: Literal["metric_question", "definition", "report_request", "other"]
+
+def classify(text):
+    resp = client.messages.parse(
+        model=MODEL, max_tokens=100,
+        system="把分析需求分類。metric_question：問某個數字；definition：問指標怎麼算；"
+               "report_request：要一份報告；other：其他。",
+        messages=[{"role": "user", "content": text}],
+        output_format=Route,
+    )
+    return resp.parsed_output.kind
+
+def handle(text):
+    kind = classify(text)
+    if kind == "definition":
+        return ask(text, system="只根據以下口徑回答：淨營收 = 營收 - 退款；"
+                                "ROI = (淨營收 - 活動成本) / 活動成本")
+    if kind == "metric_question":
+        from s5_agent import run_agent        # 路徑未知的問題才交給 Agent
+        return run_agent(text)
+    if kind == "report_request":
+        return "已收到報告需求，請用週報流程處理。"   # 交給模式一的固定流程
+    return "這個問題我無法處理，已轉給真人。"
+
+print(handle("ROI 是怎麼算的？"))
+```
+
+分類這一步用的是[第 3 站](../structured-output/)的結構化輸出，保證只會回傳四種類別之一。
+
+## 模式三：平行（Parallelization）
+
+把彼此獨立的子任務同時送出，最後再合併結果。有兩種用法：
+
+- **切分**：把大任務切成幾塊同時做，例如三個活動各自寫一段分析。
+- **投票**：同一件事問好幾次，取多數決，例如判斷一段文案有沒有違規。
+
+```python title="s6_parallel.py"
+from concurrent.futures import ThreadPoolExecutor
+from db_tools import run_sql
+from llm import ask
+
+def analyze(campaign_id):
+    data = run_sql(f"""SELECT date, ROUND(SUM(revenue_usd), 2) FROM daily_metrics
+                       WHERE campaign_id = '{campaign_id}' GROUP BY date ORDER BY date""")
+    return campaign_id, ask(f"用兩句話描述 {campaign_id} 每日營收的趨勢：{data['rows']}")
+
+ids = ["CB2026_08", "CP2026_09", "LD2026_10"]
+with ThreadPoolExecutor(max_workers=3) as pool:     # 三個請求同時送出
+    results = dict(pool.map(analyze, ids))
+
+print(ask("比較這三個活動的趨勢，指出最大的差異：\n" +
+          "\n".join(f"{k}：{v}" for k, v in results.items())))
+```
+
+上面的 SQL 直接把 `campaign_id` 拼進字串，是因為 id 來自你自己寫死的清單。如果值來自使用者輸入，請改用參數化查詢，避免 SQL injection。
+
+## 模式四：主管分派（Orchestrator-workers）
+
+一個「主管」AI 先看任務、決定要拆成哪些子任務，再分派給「工人」AI 執行，最後由主管整合。跟模式三的差別是：**子任務不是事先寫死的，而是主管看了任務才決定。**
+
+**適合：** 事先不知道要拆成幾塊的任務。例如「幫我做一份第三季活動回顧」，主管可能決定拆成：營收趨勢、各活動 ROI、會員參與、建議。
+
+這個模式已經很接近 Agent，[第 13 站](../multi-agent/)會用 Agent SDK 的 subagent 實作它。
+
+## 模式五：自我檢查（Evaluator-optimizer）
+
+一個 AI 產出，另一個 AI（或同一個 AI 換一個角色）依照標準評分、給修改意見，再修改，直到通過或達到次數上限。
+
+**適合：** 有明確評分標準、而且修改確實會變好的任務。例如寫給主管的摘要：「每點都有數字嗎？有沒有超過字數？」
+
+```python title="s6_review.py"
+from llm import ask
+
+CRITERIA = "1. 每一點都有具體數字 2. 每點不超過 40 字 3. 有提到至少一個風險"
+
+draft = ask("根據以下數據寫三點摘要：CB2026_08 淨營收 67 萬美元，CP2026_09 淨營收 65 萬美元，"
+            "CP2026_09 活動成本是 CB2026_08 的 3.9 倍")
+for round_ in range(3):                                 # 最多改 3 次
+    review = ask(f"依照標準檢查這份摘要。全部符合就只回答 PASS；"
+                 f"否則列出不符合的地方。\n標準：{CRITERIA}\n摘要：{draft}")
+    if review.strip().startswith("PASS"):
+        break
+    draft = ask(f"依照意見修改摘要，只輸出修改後的版本。\n意見：{review}\n原稿：{draft}")
+print(draft)
+```
+
+能用程式檢查的標準（例如字數）就用程式檢查，比 AI 評分更可靠。AI 評分留給需要判斷的部分。
+
+## 怎麼選？
+
+| 問自己 | 是 → |
+|---|---|
+| 一次呼叫就能做完嗎？ | 單次呼叫，最簡單 |
+| 步驟固定、能畫出流程圖嗎？ | 串接 |
+| 輸入有好幾種、要分開處理嗎？ | 分流 |
+| 子任務彼此獨立、想要快嗎？ | 平行 |
+| 有明確標準、改了會變好嗎？ | 自我檢查 |
+| 步驟事先完全不知道嗎？ | Agent（或主管分派） |
+
+實務上常常是**組合**：分流之後，其中一條走固定流程、另一條交給 Agent，就像模式二的範例。
+
+:::note[實務連結]
+面試時很常被問「為什麼不全部用 Agent？」。好的回答是講成本和穩定性：「週報每週都一樣，用 workflow 一次幾分錢、結果穩定、出錯好查；只有臨時的異常探查才用 Agent，因為步驟事先不知道。」能講出這種取捨，比會用十種框架更有說服力。
+:::
+
+## 常見錯誤
+
+- **什麼都做成 Agent。** 先問自己能不能畫出流程圖，能畫就用 workflow。
+- **讓 AI 做程式就能做的事。** 加總、篩選、格式檢查都用程式，AI 只做需要理解和撰寫的部分。
+- **串接時沒有檢查關卡。** 第一步錯了，後面每一步都建立在錯的基礎上。
+- **自我檢查沒有次數上限。** 評分標準太嚴，就會一直改下去。
+- **平行呼叫開太多。** 同時送太多請求會碰到限流（429），控制 `max_workers`。
+
+## 練習題
+
+**題 1.** 下面四個需求，各適合哪一種模式？
+
+1. 每天把客服對話分成「退款、物流、商品、其他」，各自寄給不同的負責人。
+2. 把一份 30 頁的季報拆成十個章節，每章各寫一段摘要，最後合成一頁。
+3. 寫一封給 VIP 會員的活動通知，要符合品牌語氣規範，而且不能出現誇大用語。
+4. 「找出上個月會員流失變多的原因」。
+
+<details>
+<summary>參考解答</summary>
+
+1. **分流**：先分類，再依類別寄給不同的人。
+2. **平行（切分）**：十個章節彼此獨立，同時摘要再合併。
+3. **自我檢查**：有明確的規範可以評分，修改會變好。
+4. **Agent**：原因事先不知道，要查到什麼才知道下一步。
+
+</details>
+
+**題 2.** 把 `s6_chain.py` 改成：如果任何一個活動的 ROI 是負的，就在摘要前面加上一行「⚠️ 有活動虧損」。這一步應該交給 AI 判斷，還是用程式判斷？
+
+<details>
+<summary>參考解答</summary>
+
+用程式判斷。ROI 是不是負的是很明確的計算，程式做一定對，AI 做可能錯：
+
+```python
+losing = [r[0] for r in data["rows"] if r[1] < r[2]]   # 淨營收 < 成本
+prefix = "⚠️ 有活動虧損：" + "、".join(losing) + "\n" if losing else ""
+print(prefix + summary)
+```
+
+</details>
+
+<Checklist
+	id="agent-workflows"
+	items={[
+		'跑通 <code>s6_chain.py</code>，故意把 prompt 改成會漏掉活動代碼，確認檢查關卡有擋下來',
+		'跑通 <code>s6_route.py</code>，用 8 個不同的問題測試分類是否正確',
+		'跑 <code>s6_parallel.py</code>，比較平行和一個一個跑的總時間',
+		'跑 <code>s6_review.py</code>，印出每一輪的評語，觀察摘要怎麼被改好',
+		'挑一個你工作或生活中的需求，寫下它適合哪一種模式、為什麼',
+	]}
+/>
+
+<Quiz
+	id="agent-workflows"
+	questions={[
+		{ q: 'Workflow 和 Agent 最大的差別是？', options: ['Workflow 不使用 AI', 'Workflow 的步驟由你事先寫好；Agent 每一步由 AI 自己決定', 'Agent 比較便宜'], answer: 1, explain: 'Workflow 裡也會呼叫 AI，但流程是你寫死的。Agent 的流程由 AI 決定，所以更有彈性也更難預測。' },
+		{ q: '客服訊息要先判斷是退款、物流還是商品問題，再交給不同的處理方式。最適合的模式是？', options: ['分流（Routing）', '平行（Parallelization）', '自我檢查（Evaluator-optimizer）'], answer: 0, explain: '先分類再分派，就是分流。分類那一步用結構化輸出，保證只會回傳固定的幾種類別。' },
+		{ q: '串接流程的第一步是撈活動數據，比較好的做法是？', options: ['讓 AI 自己寫 SQL', '用固定的 SQL，AI 只負責後面寫摘要', '請 AI 估算數字'], answer: 1, explain: '能用程式做的事就不要交給 AI。固定的 SQL 保證數字正確，AI 做它擅長的撰寫。' },
+		{ q: '主管分派（Orchestrator-workers）和平行（Parallelization）的差別是？', options: ['主管分派的子任務是看了任務才決定的；平行的子任務是事先寫死的', '兩者完全一樣', '平行一定比較貴'], answer: 0, explain: '平行是你事先知道要拆成哪幾塊；主管分派是讓 AI 看任務決定怎麼拆，所以更接近 Agent。' },
+	]}
+/>

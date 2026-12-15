@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 330" role="img" aria-label="安全一層一層疊起來，越外層越可靠"><defs><marker id="sfk" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10z" fill="#18202C"/></marker><marker id="sft" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10z" fill="#0E8A8C"/></marker><marker id="sfi" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10z" fill="#3F4FC0"/></marker><marker id="sfg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10z" fill="#C98A12"/></marker><marker id="sfr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10z" fill="#B8325A"/></marker><marker id="sfp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10z" fill="#6B4FA0"/></marker></defs>
+<rect x="10" y="10" width="700" height="310" rx="14" fill="#fff" stroke="#B8325A" stroke-width="3"/>
+<text x="24" y="36" font-size="13.5" fill="#B8325A" text-anchor="start" font-weight="700">帳號花費上限：程式再怎麼出錯，也不會超過</text>
+<rect x="40" y="50" width="640" height="250" rx="14" fill="#fff" stroke="#C98A12" stroke-width="3"/>
+<text x="54" y="76" font-size="13.5" fill="#C98A12" text-anchor="start" font-weight="700">最小權限：唯讀連線、只開放必要工具</text>
+<rect x="70" y="90" width="580" height="190" rx="14" fill="#fff" stroke="#6B4FA0" stroke-width="3"/>
+<text x="84" y="116" font-size="13.5" fill="#6B4FA0" text-anchor="start" font-weight="700">工具程式碼裡的檢查：收件人網域、參數範圍</text>
+<rect x="100" y="130" width="520" height="130" rx="14" fill="#fff" stroke="#0E8A8C" stroke-width="3"/>
+<text x="114" y="156" font-size="13.5" fill="#0E8A8C" text-anchor="start" font-weight="700">人工確認：寫入、寄出、付款前先問人</text>
+<rect x="130" y="170" width="460" height="70" rx="10" fill="#EEF0F4" stroke="#B9C0CB" stroke-width="1.5"/><text x="360.0" y="201.725" text-anchor="middle" fill="#18202C" font-size="13.5" font-weight="700">Prompt 裡的規則：「不准刪除資料」</text><text x="360.0" y="219.725" text-anchor="middle" fill="#18202C" font-size="11.5">有幫助，但可能被誤解或被提示注入繞過</text>
+</svg>

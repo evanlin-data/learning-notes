@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 470" role="img" aria-label="五種 workflow 模式：串接、分流、平行、主管分派、自我檢查"><defs><marker id="wfk" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10z" fill="#18202C"/></marker><marker id="wft" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10z" fill="#0E8A8C"/></marker><marker id="wfi" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10z" fill="#3F4FC0"/></marker><marker id="wfg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10z" fill="#C98A12"/></marker><marker id="wfr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10z" fill="#B8325A"/></marker><marker id="wfp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10z" fill="#6B4FA0"/></marker></defs>
+<rect x="6" y="12" width="708" height="84" rx="10" fill="#F7F8FA" stroke="#D5DAE1"/>
+<text x="20" y="50" font-size="16" fill="#0E8A8C" text-anchor="start" font-weight="700">串接</text>
+<text x="20" y="72" font-size="11.5" fill="#586374" text-anchor="start">Prompt chaining</text>
+<rect x="6" y="104" width="708" height="84" rx="10" fill="#F7F8FA" stroke="#D5DAE1"/>
+<text x="20" y="142" font-size="16" fill="#3F4FC0" text-anchor="start" font-weight="700">分流</text>
+<text x="20" y="164" font-size="11.5" fill="#586374" text-anchor="start">Routing</text>
+<rect x="6" y="196" width="708" height="84" rx="10" fill="#F7F8FA" stroke="#D5DAE1"/>
+<text x="20" y="234" font-size="16" fill="#C98A12" text-anchor="start" font-weight="700">平行</text>
+<text x="20" y="256" font-size="11.5" fill="#586374" text-anchor="start">Parallelization</text>
+<rect x="6" y="288" width="708" height="84" rx="10" fill="#F7F8FA" stroke="#D5DAE1"/>
+<text x="20" y="326" font-size="16" fill="#6B4FA0" text-anchor="start" font-weight="700">主管分派</text>
+<text x="20" y="348" font-size="11.5" fill="#586374" text-anchor="start">Orchestrator-workers</text>
+<rect x="6" y="380" width="708" height="84" rx="10" fill="#F7F8FA" stroke="#D5DAE1"/>
+<text x="20" y="418" font-size="16" fill="#B8325A" text-anchor="start" font-weight="700">自我檢查</text>
+<text x="20" y="440" font-size="11.5" fill="#586374" text-anchor="start">Evaluator-optimizer</text>
+<rect x="190" y="34" width="90" height="40" rx="10" fill="#0E8A8C"/><text x="235.0" y="58.55" text-anchor="middle" fill="#fff" font-size="13" font-weight="700">AI 步驟 1</text>
+<line x1="282" y1="54" x2="318" y2="54" stroke="#18202C" stroke-width="2" marker-end="url(#wfk)"/>
+<rect x="320" y="34" width="90" height="40" rx="10" fill="#fff" stroke="#18202C" stroke-width="1.5"/><text x="365.0" y="58.55" text-anchor="middle" fill="#18202C" font-size="13" font-weight="700">程式檢查</text>
+<line x1="412" y1="54" x2="448" y2="54" stroke="#18202C" stroke-width="2" marker-end="url(#wfk)"/>
+<rect x="450" y="34" width="90" height="40" rx="10" fill="#0E8A8C"/><text x="495.0" y="58.55" text-anchor="middle" fill="#fff" font-size="13" font-weight="700">AI 步驟 2</text>
+<line x1="542" y1="54" x2="578" y2="54" stroke="#18202C" stroke-width="2" marker-end="url(#wfk)"/>
+<text x="584" y="59" font-size="13" fill="#18202C" text-anchor="start">輸出</text>
+<text x="420" y="88" font-size="11" fill="#B8325A" text-anchor="middle">不合格就停</text>
+<text x="190" y="151" font-size="13" fill="#18202C" text-anchor="start">輸入</text>
+<line x1="222" y1="146" x2="258" y2="146" stroke="#18202C" stroke-width="2" marker-end="url(#wfk)"/>
+<rect x="260" y="126" width="100" height="40" rx="10" fill="#3F4FC0"/><text x="310.0" y="150.55" text-anchor="middle" fill="#fff" font-size="13" font-weight="700">AI 分類</text>
+<path d="M362 146 L420 118" fill="none" stroke="#3F4FC0" stroke-width="2" marker-end="url(#wfi)"/>
+<rect x="424" y="106" width="120" height="24" rx="6" fill="#fff" stroke="#3F4FC0" stroke-width="1.5"/><text x="484.0" y="122.2" text-anchor="middle" fill="#18202C" font-size="12">處理方式 A</text>
+<path d="M362 146 L420 146" fill="none" stroke="#3F4FC0" stroke-width="2" marker-end="url(#wfi)"/>
+<rect x="424" y="134" width="120" height="24" rx="6" fill="#fff" stroke="#3F4FC0" stroke-width="1.5"/><text x="484.0" y="150.2" text-anchor="middle" fill="#18202C" font-size="12">處理方式 B</text>
+<path d="M362 146 L420 174" fill="none" stroke="#3F4FC0" stroke-width="2" marker-end="url(#wfi)"/>
+<rect x="424" y="162" width="120" height="24" rx="6" fill="#fff" stroke="#3F4FC0" stroke-width="1.5"/><text x="484.0" y="178.2" text-anchor="middle" fill="#18202C" font-size="12">交給 Agent</text>
+<text x="190" y="243" font-size="13" fill="#18202C" text-anchor="start">輸入</text>
+<path d="M222 238 L300 210" fill="none" stroke="#C98A12" stroke-width="2" marker-end="url(#wfg)"/>
+<rect x="304" y="198" width="90" height="24" rx="6" fill="#C98A12"/><text x="349.0" y="214.2" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">AI</text>
+<path d="M396 210 L470 238" fill="none" stroke="#C98A12" stroke-width="2" marker-end="url(#wfg)"/>
+<path d="M222 238 L300 238" fill="none" stroke="#C98A12" stroke-width="2" marker-end="url(#wfg)"/>
+<rect x="304" y="226" width="90" height="24" rx="6" fill="#C98A12"/><text x="349.0" y="242.2" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">AI</text>
+<path d="M396 238 L470 238" fill="none" stroke="#C98A12" stroke-width="2" marker-end="url(#wfg)"/>
+<path d="M222 238 L300 266" fill="none" stroke="#C98A12" stroke-width="2" marker-end="url(#wfg)"/>
+<rect x="304" y="254" width="90" height="24" rx="6" fill="#C98A12"/><text x="349.0" y="270.2" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">AI</text>
+<path d="M396 266 L470 238" fill="none" stroke="#C98A12" stroke-width="2" marker-end="url(#wfg)"/>
+<rect x="474" y="218" width="90" height="40" rx="10" fill="#fff" stroke="#18202C" stroke-width="1.5"/><text x="519.0" y="242.55" text-anchor="middle" fill="#18202C" font-size="13" font-weight="700">合併</text>
+<line x1="566" y1="238" x2="598" y2="238" stroke="#18202C" stroke-width="2" marker-end="url(#wfk)"/>
+<text x="604" y="243" font-size="13" fill="#18202C" text-anchor="start">輸出</text>
+<rect x="190" y="310" width="100" height="40" rx="10" fill="#6B4FA0"/><text x="240.0" y="334.55" text-anchor="middle" fill="#fff" font-size="13" font-weight="700">主管 AI</text>
+<path d="M292 330 L360 302" fill="none" stroke="#6B4FA0" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#wfp)"/>
+<rect x="364" y="290" width="90" height="24" rx="6" fill="#fff" stroke="#6B4FA0" stroke-width="1.5"/><text x="409.0" y="306.2" text-anchor="middle" fill="#18202C" font-size="12">工人 AI</text>
+<path d="M456 302 L520 330" fill="none" stroke="#6B4FA0" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#wfp)"/>
+<path d="M292 330 L360 330" fill="none" stroke="#6B4FA0" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#wfp)"/>
+<rect x="364" y="318" width="90" height="24" rx="6" fill="#fff" stroke="#6B4FA0" stroke-width="1.5"/><text x="409.0" y="334.2" text-anchor="middle" fill="#18202C" font-size="12">工人 AI</text>
+<path d="M456 330 L520 330" fill="none" stroke="#6B4FA0" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#wfp)"/>
+<path d="M292 330 L360 358" fill="none" stroke="#6B4FA0" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#wfp)"/>
+<rect x="364" y="346" width="90" height="24" rx="6" fill="#fff" stroke="#6B4FA0" stroke-width="1.5"/><text x="409.0" y="362.2" text-anchor="middle" fill="#18202C" font-size="12">工人 AI</text>
+<path d="M456 358 L520 330" fill="none" stroke="#6B4FA0" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#wfp)"/>
+<rect x="524" y="310" width="100" height="40" rx="10" fill="#6B4FA0"/><text x="574.0" y="334.55" text-anchor="middle" fill="#fff" font-size="13" font-weight="700">主管整合</text>
+<text x="632" y="335" font-size="11" fill="#586374" text-anchor="start">子任務數量</text>
+<text x="632" y="350" font-size="11" fill="#586374" text-anchor="start">由主管決定</text>
+<rect x="190" y="402" width="100" height="40" rx="10" fill="#B8325A"/><text x="240.0" y="426.55" text-anchor="middle" fill="#fff" font-size="13" font-weight="700">AI 產出</text>
+<path d="M292 414 L376 414" fill="none" stroke="#B8325A" stroke-width="2" marker-end="url(#wfr)"/>
+<rect x="380" y="402" width="100" height="40" rx="10" fill="#fff" stroke="#B8325A" stroke-width="1.5"/><text x="430.0" y="426.55" text-anchor="middle" fill="#18202C" font-size="13" font-weight="700">AI 評分</text>
+<path d="M378 430 L294 430" fill="none" stroke="#B8325A" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#wfr)"/>
+<text x="335" y="452" font-size="11" fill="#B8325A" text-anchor="middle">修改意見</text>
+<line x1="482" y1="422" x2="530" y2="422" stroke="#18202C" stroke-width="2" marker-end="url(#wfk)"/>
+<text x="536" y="427" font-size="12.5" fill="#18202C" text-anchor="start">通過或達到次數上限</text>
+</svg>

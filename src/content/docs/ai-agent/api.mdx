@@ -1,6 +1,6 @@
 ---
 title: 用程式叫 AI：API 入門
-description: 用 Python 呼叫 Claude API，理解每次請求長什麼樣，以及 AI 怎麼「記得」上一句話。
+description: 用 Python 呼叫 Claude API，看懂一次請求和回應的每個欄位、AI 怎麼「記得」上一句話、串流輸出，以及怎麼算出每次花了多少錢。
 ---
 
 import Quiz from '../../../components/Quiz.astro';
@@ -10,18 +10,18 @@ import Diagram from '../../../components/Diagram.astro';
 **第 2 週**，約 5–6 小時。
 
 :::note[本站目標]
-用 Python 呼叫 Claude API，理解「每次請求長什麼樣」以及「AI 怎麼記得上一句話」。這是從「使用者」變成「開發者」的那一步。
+用 Python 呼叫 Claude API，理解「每次請求長什麼樣」以及「AI 怎麼記得上一句話」，並學會串流輸出和計算成本。這是從「使用者」變成「開發者」的那一步。
 :::
 
 ## 為什麼要用 API，不用聊天介面就好？
 
-聊天介面是給人用的：一次一題、手動複製貼上。API 是給程式用的：可以一次跑 100 個活動、把結果寫進檔案、接到資料庫——而且是 Agent 的必經之路，因為 Agent 本身就是一段呼叫 API 的程式。
+聊天介面是給人用的：一次一題、手動複製貼上。API 是給程式用的：可以一次跑 100 個活動、把結果寫進檔案、接到資料庫。而且 API 是 Agent 的必經之路，因為 Agent 本身就是一段呼叫 API 的程式。
 
 <Diagram name="agent-api" />
 
 ## 設定環境（一次就好）
 
-1. 到 Claude 開發者後台（console.anthropic.com）註冊、儲值少量額度、建立 API key。**建議設定每月花費上限**，練習階段通常花不了多少。
+1. 到 [Claude 開發者後台](https://platform.claude.com)註冊、儲值少量額度、建立 API key。**建議設定每月花費上限**，練習階段通常花不了多少。
 2. 在 `ai-agent-lab` 建立虛擬環境並安裝套件。
 3. 把 API key 放進 `.env` 檔，並且**一定**把 `.env` 加進 `.gitignore`。
 
@@ -64,6 +64,23 @@ print(resp.stop_reason)             # end_turn = 正常講完
 print(resp.usage)                   # input_tokens / output_tokens，用來算成本
 ```
 
+## 看懂一次回應
+
+`resp` 裡面最常用到的欄位：
+
+| 欄位 | 是什麼 | 什麼時候會用到 |
+|---|---|---|
+| `content` | 一個清單，裡面是一塊一塊的內容（文字、工具呼叫…） | 取出回答。之後有工具時，一次回應可能有好幾塊 |
+| `stop_reason` | 為什麼停下來 | 判斷要不要繼續處理，Agent 迴圈就靠它 |
+| `usage` | 這次用了多少 input / output token | 算成本、找出太貴的請求 |
+| `id` | 這次回應的編號 | 出問題時回報給官方或寫進 log |
+
+`stop_reason` 有幾種值，現在先記住三個：
+
+- `end_turn`：正常講完。
+- `max_tokens`：寫到上限被切斷了，答案可能不完整。看到它就要調高 `max_tokens`。
+- `tool_use`：它想用工具。[第 4 站](../tool-use/)的主角。
+
 ## 最重要的觀念：AI 其實沒有記憶
 
 每次呼叫 API，模型都是「全新的」，它不記得上一次聊了什麼。聊天介面之所以看起來有記憶，是因為程式每次都把**整段對話歷史**重新送一次。
@@ -90,7 +107,107 @@ while True:
     print(f"  (這輪送出 {resp.usage.input_tokens} tokens)")
 ```
 
-跑跑看，你會發現每一輪的 input tokens 越來越多——因為歷史越堆越長。這就是[第 1 站](../llm-prompt/)講的「書桌越來越滿」，也是[第 7 站](../rag-memory/)要處理的問題。
+跑跑看，你會發現每一輪的 input tokens 越來越多，因為歷史越堆越長。這就是[第 1 站](../llm-prompt/)講的「書桌越來越滿」，也是[第 10 站](../memory-context/)要處理的問題。
+
+`messages` 有兩個規則，違反了 API 會直接報錯：第一則一定是 `user`，而且 `user` 和 `assistant` 要輪流出現。
+
+## 串流輸出：讓文字一個字一個字出現
+
+長的回答可能要等十幾秒，使用者會以為當掉了。串流（streaming）讓模型一邊寫、你一邊收到，聊天介面那種「打字中」的效果就是這樣做的。
+
+```python title="s2_stream.py"
+# 開頭的 import、client、MODEL 跟 s2_hello.py 一樣
+
+with client.messages.stream(
+    model=MODEL,
+    max_tokens=800,
+    messages=[{"role": "user", "content": "寫一段 200 字的九月活動回顧範例"}],
+) as stream:
+    for text in stream.text_stream:     # 每收到一小段文字就印出來
+        print(text, end="", flush=True)
+    final = stream.get_final_message()  # 全部收完後，拿到完整的回應
+
+print("\n\n用量：", final.usage)
+```
+
+串流不會比較便宜，總時間也差不多，差別在於**使用者第一個字等多久**。給人看的介面用串流，背景批次處理用一般呼叫就好。
+
+## 每次花了多少錢？
+
+`usage` 告訴你用了多少 token，乘上單價就是成本。單價寫在[官方價格頁](https://platform.claude.com/docs/en/about-claude/pricing)，以「每百萬 token 多少美元」計算，輸入和輸出的價格不同。
+
+```python title="cost.py"
+# 單價請照官方價格頁填入你用的模型（每百萬 token 的美元）
+PRICE_PER_MTOK = {"input": 3.00, "output": 15.00}
+
+def cost_usd(usage):
+    return (usage.input_tokens * PRICE_PER_MTOK["input"]
+            + usage.output_tokens * PRICE_PER_MTOK["output"]) / 1_000_000
+
+# 用法：print(f"這次花了 ${cost_usd(resp.usage):.5f}")
+```
+
+上面的單價只是示範，請換成官方頁面上的數字。養成「每次都印出成本」的習慣，[第 12 站](../safety-cost/)講控制成本時會用到。
+
+## 常見錯誤
+
+- **`AuthenticationError`**：API key 沒讀到。檢查 `.env` 檔名、內容有沒有多空白、程式有沒有先呼叫 `load_dotenv()`。
+- **`content[0].text` 報錯**：之後回應裡可能有工具呼叫或其他類型的區塊，第一塊不一定是文字。保險的寫法是把所有 `type == "text"` 的區塊接起來。
+- **答案被切斷**：`stop_reason` 是 `max_tokens`，把 `max_tokens` 調高。
+- **對話越聊越慢、越貴**：因為每次都送整段歷史，這是正常的，第 10 站會教你怎麼整理。
+- **忘了把 AI 的回答加回 `messages`**：下一輪它就不知道自己上一句說了什麼。
+
+## 練習題
+
+**題 1.** 改寫 `s2_chat.py`，讓它在每一輪結束時印出「這輪花費」和「累計花費」。
+
+<details>
+<summary>參考解答</summary>
+
+```python
+total = 0.0
+# ……在迴圈裡、拿到 resp 之後：
+c = cost_usd(resp.usage)
+total += c
+print(f"  (這輪 ${c:.5f}，累計 ${total:.5f})")
+```
+
+你會看到每輪的花費越來越高，因為 input tokens 一直變多。
+
+</details>
+
+**題 2.** 寫一支程式，對下面 5 段活動描述各呼叫一次，請 AI 回答「活動類型、目標客群、主要指標」，把結果存進一個清單，最後印出來。
+
+```python
+CAMPAIGNS = [
+    "八月滿千送百，消費滿 1000 元回饋 100 元購物金",
+    "九月新會員首購 85 折",
+    "十月抽獎，消費一筆就有一次抽 iPhone 的機會",
+    "週三拿鐵第二杯半價",
+    "沉睡會員回流，寄送 50 元折價券",
+]
+```
+
+<details>
+<summary>參考解答</summary>
+
+```python
+results = []
+for text in CAMPAIGNS:
+    resp = client.messages.create(
+        model=MODEL, max_tokens=300,
+        system="你是行銷分析師。用一行回答：活動類型｜目標客群｜主要指標",
+        messages=[{"role": "user", "content": text}],
+    )
+    results.append({"campaign": text, "answer": resp.content[0].text})
+
+for r in results:
+    print(r["campaign"], "→", r["answer"])
+```
+
+注意輸出格式每次可能有點不一樣，有時候多一句開場白，程式很難穩定讀取。下一站就是要解決這個問題。
+
+</details>
 
 <Checklist
 	id="agent-s2"
@@ -98,7 +215,8 @@ while True:
 		'完成環境設定，確認 <code>.env</code> 被 Git 忽略',
 		'跑通 <code>s2_hello.py</code>，看懂 <code>stop_reason</code> 和 <code>usage</code>',
 		'跑 <code>s2_chat.py</code> 聊 5 輪，觀察 input tokens 怎麼增加',
-		'小挑戰：寫一個 for 迴圈，對 5 段假的活動描述各呼叫一次，要求輸出 JSON（活動類型、目標客群、主要指標），存成 <code>results.json</code>',
+		'跑 <code>s2_stream.py</code>，比較串流和一般呼叫在「第一個字出現」的時間差',
+		'完成練習題 1，讓聊天程式印出每輪和累計花費',
 	]}
 />
 
@@ -106,5 +224,8 @@ while True:
 	id="agent-s2"
 	questions={[
 		{ q: '為什麼聊天時 AI 好像記得你上一句說了什麼？', options: ['因為程式每次都把整段對話歷史重新送給它', '因為模型會自動把對話存在雲端大腦裡', '因為 API key 綁定了你的記憶'], answer: 0, explain: '模型本身是無狀態的，「記憶」由你的程式負責保管和重送。理解這點，你就理解了為什麼對話越長越貴、越慢。' },
+		{ q: '回應的 stop_reason 是 max_tokens，代表什麼？', options: ['正常講完', '寫到長度上限被切斷，答案可能不完整', '模型想使用工具'], answer: 1, explain: '看到 max_tokens 就要調高上限，或請它寫短一點。正常講完是 end_turn。' },
+		{ q: '串流輸出主要改善的是什麼？', options: ['讓費用變便宜', '讓使用者更快看到第一個字', '讓答案更準確'], answer: 1, explain: '串流的總時間和費用都差不多，改善的是等待的感受。背景批次處理不需要串流。' },
+		{ q: '一樣的問題，對話歷史越長，每次呼叫會？', options: ['越便宜，因為模型已經熟悉內容', '一樣貴', '越貴，因為每次都重送整段歷史，input tokens 變多'], answer: 2, explain: '每次呼叫都要付整段歷史的 input tokens。第 10 站會教你怎麼整理歷史，第 12 站會教你用 prompt caching 省錢。' },
 	]}
 />

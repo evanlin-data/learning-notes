@@ -1,0 +1,173 @@
+---
+title: 記憶與 Context Engineering：整理書桌
+description: 短期記憶和長期記憶怎麼做，對話太長時怎麼摘要，以及「只把需要的東西放上書桌」的 context engineering 思維。
+---
+
+import Quiz from '../../../components/Quiz.astro';
+import Checklist from '../../../components/Checklist.astro';
+import Diagram from '../../../components/Diagram.astro';
+
+**第 9 週後半**，約 3–4 小時。
+
+:::note[本站目標]
+讓 Agent 能跨對話記住重要的事，並在對話變長時主動整理 context，讓它跑得久、跑得準、又不會太貴。
+:::
+
+## 為什麼要管理 context？
+
+[第 1 站](../llm-prompt/)說過，context window 是大腦的書桌。Agent 跑越多步，書桌就越亂：每次 SQL 結果、每次錯誤訊息、每次工具說明都堆在對話裡。書桌太亂會出三個問題：
+
+- **變貴、變慢**：每一輪都要重送整段歷史。
+- **變笨**：重要的指令被淹沒在大量資料中間，模型容易漏看。
+- **撐爆**：超過 context window 上限，API 直接報錯。
+
+所謂 **context engineering**，就是有意識地決定「這一輪，書桌上該放什麼」。它比 prompt engineering 更進一步：不只是指令寫得好，而是整張書桌都要擺得好。
+
+<Diagram name="agent-memory" caption="短期記憶在書桌上，長期記憶在抽屜裡。書桌太滿時，把舊的對話摘要成一張便條。" />
+
+## 短期記憶：對話歷史
+
+短期記憶就是[第 2 站](../api/)的 `messages` 清單，由你的程式保管，關掉程式就沒了。它的問題是只會越來越長。
+
+### 做法一：只保留最近幾輪
+
+最簡單的做法，但會忘記早期的重要資訊。
+
+### 做法二：把舊的歷史摘要起來
+
+對話超過一定長度時，把前面的內容請 AI 壓成一段摘要，用摘要取代原本的歷史。
+
+```python title="s10_compact.py"
+from llm import client, MODEL, ask
+
+def count_tokens(messages):
+    """呼叫官方的 token 計數 API，只計算、不會產生回答"""
+    return client.messages.count_tokens(model=MODEL, messages=messages).input_tokens
+
+def compact(messages, keep_last=4):
+    """把最近 keep_last 則以外的對話壓成一段摘要"""
+    old, recent = messages[:-keep_last], messages[-keep_last:]
+    transcript = "\n".join(f'{m["role"]}: {m["content"]}' for m in old
+                           if isinstance(m["content"], str))
+    summary = ask("把以下對話整理成摘要，保留：使用者的目標、已經確認的數字和結論、"
+                  "還沒解決的問題。刪掉寒暄和中間的嘗試過程。\n" + transcript)
+    return [{"role": "user", "content": f"（先前對話的摘要）\n{summary}"},
+            {"role": "assistant", "content": "了解，我會根據這份摘要繼續。"}] + recent
+
+# 在聊天迴圈裡：
+# if count_tokens(messages) > 20_000:
+#     messages = compact(messages)
+```
+
+摘要的 prompt 要寫清楚**保留什麼**：使用者的目標、確認過的數字、還沒解決的問題。不然 AI 會把關鍵的數字「摘要」掉。
+
+:::caution
+`compact` 裡的 `keep_last` 要選偶數，而且要確認保留下來的第一則是 `user`，不然會違反「user 和 assistant 輪流」的規則。另外，如果 recent 的開頭剛好是 `tool_result`，前面對應的 `tool_use` 被摘要掉了，API 也會報錯。實務上建議在「一輪完整結束」的時間點才做摘要。
+:::
+
+## 長期記憶：寫進抽屜裡
+
+長期記憶是讓 Agent 把重要的事寫進檔案或資料庫，下次啟動時再讀回來。原理很樸素，最簡單的版本就是兩個工具：
+
+```python title="s10_memory.py"
+from pathlib import Path
+from datetime import date
+
+NOTES = Path(__file__).parent / "agent_notes.md"
+
+def save_note(note: str) -> dict:
+    """把之後還用得到的事記下來"""
+    with NOTES.open("a", encoding="utf-8") as f:
+        f.write(f"- {date.today()} {note}\n")
+    return {"ok": True}
+
+def read_notes() -> dict:
+    return {"notes": NOTES.read_text(encoding="utf-8") if NOTES.exists() else "（還沒有筆記）"}
+
+memory_tools = [
+    {"name": "save_note",
+     "description": "記下之後的對話也會用到的事：使用者的偏好、確認過的口徑、"
+                    "踩過的坑（例如某個欄位的特殊意義）。不要記一次性的查詢結果。",
+     "input_schema": {"type": "object",
+                      "properties": {"note": {"type": "string", "description": "一句話的筆記"}},
+                      "required": ["note"]}},
+]
+
+# 每次啟動 Agent 時，把筆記放進 system prompt：
+# SYSTEM = BASE_SYSTEM + "\n\n<notes>\n" + read_notes()["notes"] + "\n</notes>"
+```
+
+把 `save_note` 加進[第 5 站](../agent-loop/) Agent 的工具清單，告訴它「學到新東西時記下來」。下次啟動時，它就知道上次學到的事，例如「`promo_cost_usd` 在抽獎活動裡是獎品成本」。
+
+:::note[實務連結]
+很多 AI 工具的長期記憶原理都這麼樸素：把重要的事寫進幾個 markdown 檔案，每次對話開始時讀進來。Claude Code 的 CLAUDE.md 就是這個概念，只是由你來寫。
+:::
+
+記憶也要整理：筆記越堆越多，一樣會塞爆書桌。定期請 AI 合併重複的、刪掉過時的，或者只在需要時才讀取（把 `read_notes` 也做成工具）。
+
+## Context engineering 的五個技巧
+
+| 技巧 | 做法 | 本路線哪裡用過 |
+|---|---|---|
+| **限制工具輸出** | 只回傳需要的欄位和列數，大結果先摘要 | 第 5 站 `run_sql` 只回 50 列 |
+| **按需載入** | 先只放目錄或說明，需要時才讀完整內容 | 第 8 站 Skill 的分層載入 |
+| **摘要舊歷史** | 對話太長時壓成摘要 | 本站 `compact` |
+| **寫進外部記憶** | 重要的事寫進檔案，不要只留在對話裡 | 本站 `save_note` |
+| **用 subagent 隔離** | 髒活交給子 Agent，只把結論帶回主對話 | 第 13 站 |
+
+這五個技巧的共同點是：**書桌上只放這一輪真正需要的東西。**
+
+另外，**放的位置**也有影響：長篇資料放在前面、問題放在最後，模型通常回答得比較好。每次都一樣的內容（system prompt、工具說明）放在最前面，還能搭配 prompt caching 省錢，[第 12 站](../safety-cost/)會說明。
+
+## 常見錯誤
+
+- **以為 context window 越大就可以亂放。** 放越多越貴、越慢，重要資訊也越容易被忽略。
+- **摘要時把關鍵數字摘掉了。** 摘要的 prompt 要寫明保留什麼。
+- **摘要切在工具呼叫的中間。** `tool_use` 和 `tool_result` 要成對保留。
+- **什麼都記進長期記憶。** 一次性的查詢結果不要記，只記之後還用得到的事。
+- **記憶從不整理。** 過時的筆記會誤導 Agent，例如口徑已經改了，筆記還是舊的。
+
+## 練習題
+
+**題 1.** 下面哪些適合寫進長期記憶？
+
+1. 「使用者偏好報告用表格呈現。」
+2. 「九月 CB2026_08 的營收是 980,000 美元。」
+3. 「daily_metrics 每列是一位用戶一天的資料，算人數要用 DISTINCT。」
+4. 「剛剛那段 SQL 少了一個逗號。」
+
+<details>
+<summary>參考解答</summary>
+
+1 和 3 適合：之後每次都用得到。2 是查詢結果，資料可能更新，要用時再查就好。4 是一次性的錯誤，修好就不重要了。
+
+</details>
+
+**題 2.** 你的 Agent 跑到第 15 步時開始答非所問，log 顯示每一輪的 input tokens 已經超過 8 萬。你會從哪裡開始改善？
+
+<details>
+<summary>參考解答</summary>
+
+先看 trace，找出是哪些內容讓 context 變大。最常見的是工具回傳太多資料（例如 SQL 一次回傳幾百列），先限制工具輸出。如果是對話本身太長，就在每幾輪之後做一次摘要。如果任務本身就很大，考慮把子任務交給 subagent，只把結論帶回來。
+
+</details>
+
+<Checklist
+	id="agent-memory"
+	items={[
+		'用 <code>count_tokens</code> 印出第 2 站聊天程式每一輪的 token 數',
+		'把 <code>compact</code> 加進聊天程式，聊到超過門檻，確認摘要後 AI 還記得你最早說的目標',
+		'把 <code>save_note</code> 接上第 5 站的 Agent，關掉重開後問一個相關問題，確認它讀到了筆記',
+		'檢查你的 Agent 有哪些工具輸出太大，至少改善一個',
+	]}
+/>
+
+<Quiz
+	id="agent-memory"
+	questions={[
+		{ q: '「Context engineering」最核心的意思是？', options: ['把 context window 盡量塞滿', '決定每一輪書桌上該放什麼，只放真正需要的東西', '只用最大的模型'], answer: 1, explain: '放太多會變貴、變慢，也會讓重要的資訊被淹沒。' },
+		{ q: '對話太長時做摘要，摘要的 prompt 最重要的是？', options: ['寫得越短越好', '說清楚要保留什麼：目標、確認過的數字、未解決的問題', '用英文寫'], answer: 1, explain: '沒說清楚要保留什麼，AI 可能把關鍵的數字或決定摘要掉，Agent 後面就會答錯。' },
+		{ q: 'Agent 的長期記憶最簡單的做法是？', options: ['重新訓練模型', '把重要的事寫進檔案，下次啟動時讀進 prompt', '把對話歷史永遠保留不刪'], answer: 1, explain: '很多工具的記憶原理都很樸素，就是讀寫 markdown 檔。CLAUDE.md 也是同樣的概念。' },
+		{ q: '工具回傳了 5,000 列的查詢結果，最好的處理是？', options: ['全部交給 AI，它比較能看出規律', '限制列數或先在程式裡彙總，只回傳需要的部分', '轉成圖片再交給 AI'], answer: 1, explain: '大量原始資料會塞爆 context。能用 SQL 彙總的就先彙總，讓 AI 看結論而不是看原始資料。' },
+	]}
+/>

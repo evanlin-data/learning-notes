@@ -1,0 +1,224 @@
+---
+title: 多 Agent 與 Agent SDK
+description: 什麼時候需要多個 Agent、它的代價是什麼，先親手做一個「主管分派」的子 Agent，再用 Claude Agent SDK 重寫你的 Agent，接上自己的 MCP server 和 subagent。
+---
+
+import Quiz from '../../../components/Quiz.astro';
+import Checklist from '../../../components/Checklist.astro';
+import Diagram from '../../../components/Diagram.astro';
+
+**第 11 週**，約 6 小時。
+
+:::note[本站目標]
+判斷什麼時候值得把任務拆給多個 Agent，親手做出一個「主管分派」的子 Agent，並用 Claude Agent SDK 把你的 Agent 升級成有框架支援的版本。
+:::
+
+## 為什麼要多個 Agent？
+
+一個 Agent 做所有事，會遇到三個問題：
+
+- **書桌太亂**：查 10 張表的過程全部堆在同一個對話裡，後面的推理被前面的雜訊干擾。
+- **太慢**：彼此獨立的子任務只能一個一個做。
+- **太雜**：同一份 system prompt 要同時教它寫 SQL、寫報告、檢查數字，每件事都教不深。
+
+多 Agent 的做法是：一個**主管 Agent**負責理解任務、拆分、整合；把子任務交給**子 Agent**（subagent）。每個子 Agent 有自己乾淨的 context、專門的指示和工具，做完只把**結論**交回來。
+
+<Diagram name="agent-multi" caption="主管 Agent 把子任務分派給子 Agent。子 Agent 中間做的事不會回到主管的書桌上，只有結論會。" />
+
+## 多 Agent 的代價
+
+多 Agent 不是免費的升級：
+
+- **更貴**：每個子 Agent 都有自己的 system prompt、工具說明和來回，總 token 數通常是單一 Agent 的好幾倍。
+- **更難除錯**：出錯時要追好幾條 trace。
+- **資訊會掉**：子 Agent 只看得到主管交代的那幾句話，主管沒講清楚，它就做錯。
+
+所以原則跟[第 6 站](../workflows/)一樣：**先用單一 Agent，真的遇到上面三個問題再拆。** 最常見值得拆的情況是：子任務需要讀大量資料、但只需要回傳一小段結論。
+
+## 親手做：把子 Agent 做成一個工具
+
+多 Agent 聽起來複雜，原理其實就是**把另一個 Agent 包成一個工具**。主管呼叫這個工具時，程式啟動一個全新的 Agent 去執行，跑完把答案當成工具結果交回來。
+
+```python title="s13_subagent.py"
+import json
+from s5_agent import run_agent, client, MODEL
+
+# 子 Agent：用第 5 站的 run_agent，每次呼叫都是全新的對話（乾淨的書桌）
+def delegate_analysis(task: str) -> dict:
+    answer = run_agent(task + "\n只回傳結論和關鍵數字，三句話以內。")
+    return {"result": answer}
+
+manager_tools = [{
+    "name": "delegate_analysis",
+    "description": "把一個明確的資料分析子任務交給分析師 Agent 執行，它會自己查資料庫。"
+                   "每次只交代一件事，並寫清楚要查的活動、期間和指標。",
+    "input_schema": {"type": "object",
+                     "properties": {"task": {"type": "string", "description": "完整、獨立的子任務說明"}},
+                     "required": ["task"]},
+}]
+
+MANAGER_SYSTEM = """你是分析主管。收到大問題時：
+1. 拆成 2 到 4 個彼此獨立的子任務，每個都用 delegate_analysis 交給分析師
+2. 子任務說明要完整，分析師看不到這段對話
+3. 收齊結果後，整合成一份給主管看的報告"""
+
+def run_manager(question, max_steps=8):
+    messages = [{"role": "user", "content": question}]
+    for _ in range(max_steps):
+        resp = client.messages.create(model=MODEL, max_tokens=2000, system=MANAGER_SYSTEM,
+                                      tools=manager_tools, messages=messages)
+        messages.append({"role": "assistant", "content": resp.content})
+        if resp.stop_reason != "tool_use":
+            return "".join(b.text for b in resp.content if b.type == "text")
+        results = []
+        for b in resp.content:
+            if b.type == "tool_use":
+                print(f"[分派] {b.input['task'][:60]}")
+                out = delegate_analysis(**b.input)
+                results.append({"type": "tool_result", "tool_use_id": b.id,
+                                "content": json.dumps(out, ensure_ascii=False)})
+        messages.append({"role": "user", "content": results})
+    return "超過步數上限。"
+
+print(run_manager("幫我做一份三個活動的季度回顧：營收表現、成本效益、參與人數。"))
+```
+
+注意 system prompt 的第 2 點：**「分析師看不到這段對話」。** 這是多 Agent 最常出錯的地方，主管以為子 Agent 知道背景，其實它什麼都不知道。
+
+這個版本的子 Agent 是一個一個執行的。如果子任務彼此獨立，可以用第 6 站的 `ThreadPoolExecutor` 同時執行，總時間就是最慢的那一個。
+
+## Claude Agent SDK：不用再自己寫迴圈
+
+到這裡，你已經手寫過迴圈、工具錯誤處理、安全閥、子 Agent。[Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview) 是 Claude Code 背後的同一套引擎，這些事它都幫你做好了，另外還內建讀寫檔案、執行指令、搜尋等工具，以及權限控制、context 自動整理和 subagent。
+
+**為什麼要先手寫再學框架？** 因為你現在知道框架在幫你做什麼。出問題時，你知道該看哪裡。
+
+```bash title="終端機"
+pip install claude-agent-sdk
+```
+
+### 接上你自己的 MCP server
+
+SDK 可以直接接上[第 7 站](../mcp/)寫的 `campaign_server.py`。你不用再寫任何工具說明，也不用寫迴圈：
+
+```python title="s13_sdk.py"
+import asyncio
+from claude_agent_sdk import query, ClaudeAgentOptions, ResultMessage
+
+options = ClaudeAgentOptions(
+    system_prompt="你是電商平台的數據分析 Agent。所有數字都必須來自查詢結果。"
+                  "淨營收 = 營收 - 退款；ROI = (淨營收 - 活動成本) / 活動成本。",
+    mcp_servers={
+        "campaign": {                                      # 第 7 站的 MCP server
+            "command": "/完整路徑/ai-agent-lab/.venv/bin/python",
+            "args": ["/完整路徑/ai-agent-lab/campaign_server.py"],
+        }
+    },
+    allowed_tools=["mcp__campaign__get_schema", "mcp__campaign__run_sql"],  # 自動允許的工具
+    max_turns=10,                                          # 安全閥：最多幾輪
+    max_budget_usd=0.50,                                   # 安全閥：最多花多少錢
+)
+
+async def main():
+    async for message in query(prompt="三個活動裡哪個 ROI 最高？", options=options):
+        if isinstance(message, ResultMessage):
+            print(message.result)
+            print(f"花費 ${message.total_cost_usd:.4f}")
+
+asyncio.run(main())
+```
+
+對照第 5 站的 50 行：迴圈、工具執行、錯誤交回、步數上限、成本計算，全部變成幾個設定。MCP 工具在 SDK 裡的名稱格式是 `mcp__<server 名稱>__<工具名稱>`。
+
+### 加上 subagent
+
+剛才手寫的「主管分派」，在 SDK 裡只要定義 `agents`：
+
+```python title="s13_sdk_agents.py"
+from claude_agent_sdk import AgentDefinition
+
+options = ClaudeAgentOptions(
+    system_prompt="你是分析主管。大問題請拆開交給 analyst 子 Agent，收齊後整合成報告。",
+    mcp_servers={"campaign": {"command": "...", "args": ["..."]}},   # 同上
+    allowed_tools=["Agent", "mcp__campaign__get_schema", "mcp__campaign__run_sql"],
+    agents={
+        "analyst": AgentDefinition(
+            description="資料分析師。需要查詢活動數據、計算指標時使用。",
+            prompt="你是資料分析師。先看 schema 再寫 SQL，只回傳結論和關鍵數字。",
+            tools=["mcp__campaign__get_schema", "mcp__campaign__run_sql"],  # 只給唯讀工具
+        ),
+    },
+    max_turns=20,
+    max_budget_usd=1.00,
+)
+```
+
+`description` 決定主管什麼時候會派工給它，跟工具說明、Skill 的 description 是同一個道理。`tools` 限制子 Agent 能用的工具，這也是最小權限的應用。
+
+:::caution
+Agent SDK 內建的工具包含讀寫檔案和執行終端機指令，權限比你手寫的 Agent 大很多。用 `allowed_tools` 只開放需要的工具，不要在重要的資料夾裡測試，並且務必設定 `max_turns` 和 `max_budget_usd`。
+:::
+
+## 什麼時候用哪一種？
+
+| 情況 | 建議 |
+|---|---|
+| 學習、想完全理解每一步 | 手寫（第 5 站） |
+| 需求固定、要穩定便宜 | Workflow（第 6 站） |
+| 要快速做出功能完整的 Agent | Agent SDK |
+| 子任務要讀大量資料、只需要結論 | 加上 subagent |
+| 子任務彼此獨立、想要快 | 平行執行的 subagent 或 workflow |
+
+市面上還有其他框架，例如 OpenAI Agents SDK、LangGraph，以及 n8n 這類拖拉式工具。核心概念都一樣：迴圈、工具、context 管理、多 Agent。你懂了底層，換哪個框架都只是換語法。
+
+## 常見錯誤
+
+- **主管交代子任務時省略背景。** 子 Agent 看不到主管的對話，要把活動代碼、期間、口徑都寫進子任務說明。
+- **子 Agent 回傳太多內容。** 回傳整份查詢結果，就失去了隔離 context 的意義。要求它只回傳結論。
+- **能一個 Agent 做完的事也拆成多個。** 更貴、更慢、更難除錯。
+- **SDK 開放了所有內建工具。** 用 `allowed_tools` 和 `tools` 只給需要的。
+- **沒設 `max_turns` 和 `max_budget_usd`。** 多 Agent 會互相呼叫，成本長得比你想像的快。
+
+## 練習題
+
+**題 1.** 下面兩個任務，哪一個比較值得用 subagent？為什麼？
+
+1. 「CP2026_09 的 ROI 是多少？」
+2. 「把資料夾裡 40 份 SQL 檔都讀一遍，整理出每份用到哪些表，再找出哪些表從來沒被用過。」
+
+<details>
+<summary>參考解答</summary>
+
+第 2 個。讀 40 份檔案會產生大量內容，但最後只需要一張「哪些表沒被用過」的清單。交給 subagent，主對話只收到結論，書桌保持乾淨。第 1 個一兩次查詢就能完成，拆開反而更貴。
+
+</details>
+
+**題 2.** 主管 Agent 交給子 Agent 的任務是「查一下那個活動的成本」，結果子 Agent 查錯活動。要怎麼修？
+
+<details>
+<summary>參考解答</summary>
+
+子 Agent 看不到「那個活動」指的是哪一個。修法有兩層：在主管的 system prompt 強調「子任務要寫出完整的活動代碼、期間和指標，分析師看不到這段對話」；在工具說明裡也寫上同樣的要求。修完後把這個情境加進評估集。
+
+</details>
+
+<Checklist
+	id="agent-multi"
+	items={[
+		'跑通 <code>s13_subagent.py</code>，觀察主管把問題拆成哪些子任務',
+		'比較用主管分派和直接用第 5 站 Agent 回答同一題的 token 用量',
+		'安裝 Claude Agent SDK，跑通 <code>s13_sdk.py</code>，接上第 7 站的 MCP server',
+		'加上 <code>analyst</code> subagent，確認子 Agent 只能用唯讀工具',
+		'用第 11 站的評估集比較手寫版和 SDK 版的通過率、步數和花費',
+	]}
+/>
+
+<Quiz
+	id="agent-multi"
+	questions={[
+		{ q: '使用 subagent 最主要的好處是？', options: ['一定比較便宜', '子任務的大量中間過程不會塞進主對話，只有結論會回來', '不需要寫 prompt'], answer: 1, explain: 'Context 隔離是最主要的好處。代價是總 token 通常更多，所以要用在值得的地方。' },
+		{ q: '主管交給子 Agent 的任務說明，最重要的是？', options: ['越短越好', '寫完整，因為子 Agent 看不到主管的對話', '用英文寫'], answer: 1, explain: '子 Agent 從一張乾淨的書桌開始，只知道你交給它的那段文字。' },
+		{ q: '為什麼建議先手寫 Agent，再學 Agent SDK？', options: ['手寫的效能比較好', '懂了底層，出問題時才知道框架在做什麼、該看哪裡', 'SDK 不能用在正式環境'], answer: 1, explain: '框架幫你處理迴圈、錯誤、context 等雜事。懂了這些，換任何框架都只是換語法。' },
+		{ q: '用 Agent SDK 時，max_turns 和 max_budget_usd 的作用是？', options: ['讓回答更準確', '安全閥：限制最多跑幾輪、最多花多少錢', '加快速度'], answer: 1, explain: '跟第 5 站手寫的 max_steps 和 token 預算是同一件事。多 Agent 互相呼叫時特別重要。' },
+	]}
+/>

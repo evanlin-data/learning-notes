@@ -1,0 +1,204 @@
+---
+title: RAG：讓 Agent 查文件
+description: 資料太多、放不進 context 時怎麼辦：RAG 的流程、切段、關鍵字與 embedding 搜尋、附上出處，以及把搜尋做成工具交給 Agent。
+---
+
+import Quiz from '../../../components/Quiz.astro';
+import Checklist from '../../../components/Checklist.astro';
+import Diagram from '../../../components/Diagram.astro';
+
+**第 9 週前半**，約 3–4 小時。
+
+:::note[本站目標]
+知道當資料「太多、放不進 context」時有哪些做法，理解 RAG 的原理，並做出一個會附上出處的迷你 RAG。
+:::
+
+## 三種讓 AI 知道你資料的方法
+
+從簡單到複雜，依資料量選擇。原則和[第 6 站](../workflows/)一樣：能用簡單的就不要用複雜的。
+
+1. **直接放進 prompt**：資料只有幾頁，例如 10 條指標定義。最簡單，通常也最準。
+2. **放在檔案裡讓 Agent 按需讀取**：例如 Skill 的附檔，或給它一個 `read_file` 工具。資料幾十份文件時好用。
+3. **RAG（Retrieval-Augmented Generation，檢索增強生成）**：資料有成千上萬份（全公司的活動企劃書、規則文件），先「搜尋」出最相關的幾段，只把那幾段放進 context。
+
+另外有一種常被誤會的做法：**拿資料去重新訓練模型（fine-tuning）。** 它適合改變模型的「風格」或「習慣」，不適合讓模型「記住事實」，而且資料一更新就要重新訓練。要讓 AI 知道你的資料，幾乎都用上面三種方法。
+
+## RAG 的流程
+
+<Diagram name="agent-rag" />
+
+分成兩個階段：
+
+- **事前準備（只做一次）**：把文件切成小段，建立索引。
+- **每次提問**：用問題去搜尋最相關的幾段，把它們跟問題一起放進 prompt，請 AI 根據這幾段回答。
+
+## 第一步：切段（chunking）
+
+一份 30 頁的企劃書不能整份放進去，要先切成小段。切法會直接影響搜尋品質：
+
+- **太大段**：一段裡混了很多主題，搜尋不精準，也浪費 context。
+- **太小段**：一句話被切斷，失去上下文，AI 看了也不懂。
+- **實用的做法**：照文件本來的結構切，例如每個標題一段、每條規則一段。每段大約幾百字，前後重疊一兩句，避免重點剛好被切在中間。
+
+每一段都要保留**出處**（文件名稱、章節、頁碼），之後回答時才能附上來源。
+
+## 第二步：搜尋，從關鍵字到「意思」
+
+最簡單的搜尋是比對關鍵字。但「淨營收」和「net revenue」字面完全不同、意思一樣，關鍵字就找不到。所以 RAG 常用 **embedding**：把每段文字轉成一串數字（座標），意思相近的文字，座標也靠得近。搜尋時把問題也轉成座標，找距離最近的段落。
+
+:::tip[比喻]
+想像一張地圖，所有「營收相關」的句子聚在東北角，「優惠規則」聚在西南角。問題丟進來，看它落在哪一區，就抓那一區最近的幾句。
+:::
+
+兩種搜尋各有優點：關鍵字擅長找**精確的名詞**（活動代碼 CB2026_08、欄位名稱），embedding 擅長找**意思相近**的說法。實務上常常兩種一起用，再把結果合併，叫做混合搜尋（hybrid search）。
+
+## 迷你 RAG：關鍵字版
+
+先用最陽春的關鍵字版本體會流程，懂了再換成 embedding。
+
+```python title="s9_mini_rag.py"
+from llm import ask          # 第 6 站寫的小函式
+
+DOCS = [
+    {"id": "metrics.md#淨營收", "keys": ["淨營收", "營收", "退款"],
+     "text": "淨營收 = 活動期間營收 - 退款，不含測試帳號的訂單。"},
+    {"id": "metrics.md#ROI", "keys": ["ROI", "報酬", "划算"],
+     "text": "ROI = (淨營收 - 活動成本) / 活動成本，活動成本為零時不計算。"},
+    {"id": "metrics.md#參與人數", "keys": ["參與", "人數", "用戶"],
+     "text": "參與人數以 COUNT(DISTINCT user_id) 計算。"},
+    {"id": "rules.md#抽獎成本", "keys": ["抽獎", "成本", "lucky"],
+     "text": "抽獎活動的成本以獎品採購價計算，不含運費。"},
+]
+
+def retrieve(question, k=2):
+    scored = [(sum(key in question for key in d["keys"]), d) for d in DOCS]
+    scored = [x for x in scored if x[0] > 0]
+    scored.sort(key=lambda x: -x[0])
+    return [d for _, d in scored[:k]]
+
+def answer(question):
+    hits = retrieve(question)
+    if not hits:
+        return "文件裡找不到相關資料。"            # 搜不到就直說，不要讓 AI 硬掰
+    context = "\n".join(f'<doc id="{d["id"]}">{d["text"]}</doc>' for d in hits)
+    return ask(f"只根據 <docs> 回答問題，並在句尾用 [id] 標出出處。"
+               f"文件沒寫的就說不知道。\n<docs>\n{context}\n</docs>\n問題：{question}")
+
+print(answer("這個活動划算嗎？ROI 怎麼算？"))
+```
+
+這段程式有三個重點，換成任何 RAG 工具都適用：
+
+- **搜不到就直說。** 不要把空的 context 交給 AI，它會用自己的印象亂答。
+- **要求附出處。** 使用者可以自己點回去核對，你也能檢查 AI 有沒有亂引用。
+- **限制只根據文件回答。** 文件沒寫的就說不知道。
+
+## 換成 embedding 搜尋
+
+把關鍵字搜尋換成向量資料庫，例如 [Chroma](https://www.trychroma.com/)。它會幫你把文字轉成 embedding、存起來、找最近的段落。
+
+```bash title="終端機"
+pip install chromadb sentence-transformers
+```
+
+```python title="s9_vector_rag.py"
+import chromadb
+from chromadb.utils import embedding_functions
+from s9_mini_rag import DOCS
+
+# 預設的 embedding 模型以英文為主，中文文件建議換成多語言模型
+ef = embedding_functions.SentenceTransformerEmbeddingFunction(
+    model_name="paraphrase-multilingual-MiniLM-L12-v2")
+
+db = chromadb.Client()
+col = db.create_collection("metrics", embedding_function=ef)
+col.add(ids=[d["id"] for d in DOCS], documents=[d["text"] for d in DOCS])
+
+res = col.query(query_texts=["net revenue 怎麼算？"], n_results=2)
+for doc_id, text, dist in zip(res["ids"][0], res["documents"][0], res["distances"][0]):
+    print(f"{dist:.3f}  {doc_id}  {text}")
+```
+
+用「net revenue 怎麼算？」測試：關鍵字版找不到任何東西，embedding 版應該能找到淨營收那一段。
+
+## 把搜尋交給 Agent：Agentic RAG
+
+上面的流程是「每次都先搜一次，再回答」，是一種固定流程。另一種做法是把搜尋**做成一個工具**，讓 Agent 自己決定要不要搜、搜什麼、要不要換關鍵字再搜一次。
+
+```python
+tools.append({
+    "name": "search_docs",
+    "description": "搜尋公司的指標口徑與活動規則文件，回傳最相關的段落和出處 id。"
+                   "回答任何定義、規則、計算方式相關的問題前先搜尋。",
+    "input_schema": {"type": "object",
+                     "properties": {"query": {"type": "string", "description": "搜尋關鍵字或問題"}},
+                     "required": ["query"]},
+})
+```
+
+接上[第 5 站](../agent-loop/)的 Agent，它就能「先查口徑文件，再寫 SQL」：同時用文件和資料庫回答問題。
+
+## 怎麼知道 RAG 好不好？
+
+RAG 出錯通常是兩種情況，要分開檢查：
+
+1. **沒搜到對的段落**（搜尋的問題）：答案在文件裡，但搜尋結果沒包含它。
+2. **搜到了但答錯**（生成的問題）：段落是對的，AI 卻理解錯或沒用上。
+
+做法是準備 10 到 20 個問題，每題寫下「應該要搜到哪一段」。先只檢查搜尋結果，搜尋夠準了，再看最終回答。[第 11 站](../evals/)會教你把這套做成自動化的評估。
+
+:::note[實務連結]
+很多公司內部的「問文件機器人」就是 RAG。它最常見的問題不是模型不夠聰明，而是**文件本身寫得不清楚、過時、互相矛盾**。整理好文件，往往比調整 RAG 更有效。
+:::
+
+## 常見錯誤
+
+- **資料很少也用 RAG。** 十幾條定義直接放進 prompt 就好，又快又準。
+- **切段把一條規則切成兩半。** 照文件結構切，前後保留一點重疊。
+- **沒保留出處。** 使用者無法核對，你也無法除錯。
+- **搜不到還硬要回答。** 沒有結果時直接說找不到。
+- **中文文件用英文 embedding 模型。** 搜尋品質會很差，換成多語言模型。
+- **只看最後的答案好不好。** 要分開檢查「搜尋」和「生成」，才知道問題出在哪裡。
+
+## 練習題
+
+**題 1.** 你有 8 條指標定義、200 份過去的活動企劃書、和一個會員資料庫。各自該用什麼方法讓 Agent 使用？
+
+<details>
+<summary>參考解答</summary>
+
+- **8 條指標定義**：直接放進 system prompt 或 Skill。
+- **200 份活動企劃書**：RAG，或做成 `search_docs` 工具交給 Agent。
+- **會員資料庫**：用 SQL 工具查詢（第 5 站的 `run_sql`）。結構化的資料用 SQL 查比 RAG 準確得多，RAG 是給文字資料用的。
+
+</details>
+
+**題 2.** 在 `DOCS` 加上一條「退款以退款完成日認列，不是下單日」，然後問「九月下單、十月退款，要算在哪個月？」。關鍵字版找得到嗎？要怎麼改進？
+
+<details>
+<summary>參考解答</summary>
+
+如果 `keys` 只寫了「退款」，問題裡也有「退款」，就找得到。但如果使用者問「九月買的東西十月退貨，算哪個月？」，用的是「退貨」不是「退款」，關鍵字版就找不到。改進方法：在 `keys` 補同義詞，或換成 embedding 搜尋。這個例子說明了為什麼關鍵字搜尋很脆弱。
+
+</details>
+
+<Checklist
+	id="agent-s7"
+	items={[
+		'跑 <code>s9_mini_rag.py</code>，確認回答有附上 [id] 出處',
+		'問「net revenue 怎麼算？」，觀察關鍵字搜尋失敗，理解為什麼需要 embedding',
+		'安裝 chromadb，跑 <code>s9_vector_rag.py</code>，再問一次 net revenue',
+		'把 <code>search_docs</code> 做成工具接上第 5 站的 Agent，問一題需要「先查口徑、再查數據」的問題',
+		'寫 5 個問題和「應該搜到哪一段」，檢查搜尋結果是否正確',
+	]}
+/>
+
+<Quiz
+	id="agent-s7"
+	questions={[
+		{ q: '你只有 8 條指標定義要給 Agent 參考，最適合的做法是？', options: ['直接寫進 system prompt 或 Skill', '架一套向量資料庫做 RAG', '拿這 8 條去重新訓練模型'], answer: 0, explain: '資料量小，直接放進 context 最簡單也最準。RAG 是資料量大到放不下時的解法；重新訓練模型對這種需求完全不划算。' },
+		{ q: '使用者問「net revenue 怎麼算」，文件裡只寫了「淨營收」。哪一種搜尋比較可能找到？', options: ['關鍵字搜尋', 'Embedding（語意）搜尋', '兩種都找不到'], answer: 1, explain: 'Embedding 比對的是意思，不是字面。反過來，找活動代碼這種精確名詞時，關鍵字搜尋比較準，所以實務上常兩種一起用。' },
+		{ q: 'RAG 答錯了，第一步應該檢查什麼？', options: ['換一個更大的模型', '搜尋結果裡有沒有包含正確答案的段落', '把 temperature 調高'], answer: 1, explain: '先分清楚是「沒搜到」還是「搜到了但答錯」。如果根本沒搜到，換模型也沒用。' },
+		{ q: '查詢「九月各門市營收」這種問題，應該用？', options: ['RAG 搜尋文件', 'SQL 工具查資料庫', '請 AI 憑記憶回答'], answer: 1, explain: '結構化的數字資料用 SQL 查最準確。RAG 是用來找文字資料的。' },
+	]}
+/>

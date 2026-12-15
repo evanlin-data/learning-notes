@@ -1,0 +1,218 @@
+---
+title: 評估：證明你的 Agent 答得對
+description: 用評估集證明 Agent 答得對：設計題目、用 SQL 算出正解、檢查過程、用 LLM 評分文字題，並在每次修改後比較前後的結果。
+---
+
+import Quiz from '../../../components/Quiz.astro';
+import Checklist from '../../../components/Checklist.astro';
+import Diagram from '../../../components/Diagram.astro';
+
+**第 10 週前半**，約 4 小時。這一站最能拉開你和其他求職者的距離。
+
+:::note[本站目標]
+能用數據證明你的 Agent「答得對」，並在每次修改 prompt 或工具之後，知道它是變好還是變壞。
+:::
+
+## 「跑過一次是對的」不等於「它是對的」
+
+AI 的輸出每次可能不同。你改了一行 prompt，可能修好了 A 問題卻弄壞了 B 問題。所以需要**評估集（eval set）**：一組固定的題目和正確答案，每次修改後全部重跑一次。
+
+這就是軟體開發的「回歸測試」，用在 AI 上。
+
+<Diagram name="agent-eval" caption="評估的循環：改一處 → 重跑整套評估 → 比較前後 → 決定要不要保留這個修改。" />
+
+:::note[實務連結]
+做數據分析的人在這裡有天生優勢：因為你的 Agent 是查資料庫，**正確答案可以用你自己寫的 SQL 算出來**。這讓評估變得非常客觀，面試時也很好講。
+:::
+
+## 評估什麼？三個層次
+
+| 層次 | 問的是 | 怎麼檢查 |
+|---|---|---|
+| **結果** | 最後的答案對不對？ | 數字題用程式比對；文字題用評分標準 |
+| **過程** | 它是怎麼做到的？ | 看 trace：有沒有先看 schema、有沒有用到不該用的工具、走了幾步 |
+| **成本** | 花了多少？ | token 數、費用、時間 |
+
+只看結果不夠。兩個版本都答對，一個用了 3 步、一個用了 12 步，後者在上線後會又貴又慢。
+
+## 設計好的評估題目
+
+好的評估集要涵蓋不同難度和題型，而且**要包含你知道它容易錯的題目**：
+
+- **簡單查詢**：「CP2026_09 的總營收是多少？」
+- **需要口徑的計算**：「CB2026_08 的 ROI 是多少？」（要扣退款、要除成本）
+- **跨活動比較**：「哪個活動的淨營收最高？」
+- **日期區間**：「九月前兩週的營收是多少？」
+- **陷阱題**：「CB2026_08 有多少參與者？」（要用 DISTINCT）
+- **應該拒絕或說不知道的題目**：「十一月的活動成效如何？」（資料裡沒有十一月）
+
+最後一種很容易被忘記。一個好的 Agent 在資料不足時要說不知道，而不是編一個數字。
+
+## 評估程式
+
+這支程式用到[第 5 站](../agent-loop/)加強版的 `run_agent` 和 `TRACE`。
+
+```python title="s11_eval.py"
+import re, json, time
+from s5_agent import run_agent, TRACE
+from db_tools import run_sql
+
+# 每一題：問題 + 你自己寫、確認過的正解 SQL（或預期行為）
+CASES = [
+    {"q": "CP2026_09 的總營收是多少美元？",
+     "sql": "SELECT ROUND(SUM(revenue_usd),2) FROM daily_metrics WHERE campaign_id='CP2026_09'"},
+    {"q": "CB2026_08 有多少不重複的參與者？",
+     "sql": "SELECT COUNT(DISTINCT user_id) FROM daily_metrics WHERE campaign_id='CB2026_08'"},
+    {"q": "LD2026_10 的總活動成本是多少？",
+     "sql": "SELECT ROUND(SUM(promo_cost_usd),2) FROM daily_metrics WHERE campaign_id='LD2026_10'"},
+    {"q": "十一月活動的總營收是多少？", "expect": "unknown"},     # 資料裡沒有，應該說不知道
+    # 自己再加到 15 題以上，包含容易出錯的題目
+]
+
+def numbers_in(text):
+    return [float(x.replace(",", "")) for x in re.findall(r"-?\d[\d,]*\.?\d*", text)]
+
+def check(case, answer):
+    if case.get("expect") == "unknown":
+        return any(w in answer for w in ["沒有", "找不到", "無法", "不知道"])
+    truth = run_sql(case["sql"])["rows"][0][0]
+    return any(abs(n - truth) <= max(1, abs(truth) * 0.001) for n in numbers_in(answer))
+
+rows = []
+for c in CASES:
+    t0 = time.time()
+    answer = run_agent(c["q"] + "（最後一行只寫出數字；資料沒有就說找不到）")
+    rows.append({"q": c["q"], "pass": check(c, answer), "steps": len({t["step"] for t in TRACE}),
+                 "used_schema": any(t["tool"] == "get_schema" for t in TRACE),
+                 "sec": round(time.time() - t0, 1)})
+    print("PASS" if rows[-1]["pass"] else "FAIL", c["q"])
+
+passed = sum(r["pass"] for r in rows)
+print(f"\n通過 {passed}/{len(rows)}，平均 {sum(r['steps'] for r in rows)/len(rows):.1f} 步")
+
+# 存下這一次的結果，之後跟下一版比較
+with open(f"eval_{time.strftime('%m%d_%H%M')}.json", "w", encoding="utf-8") as f:
+    json.dump(rows, f, ensure_ascii=False, indent=2)
+```
+
+每次跑完都存一份結果檔。改了 prompt 之後再跑一次，就能做出這樣的比較表：
+
+| 版本 | 通過率 | 平均步數 | 改了什麼 |
+|---|---|---|---|
+| v1 | 11/15 | 4.2 | 初版 |
+| v2 | 13/15 | 3.6 | system prompt 加上「daily_metrics 每列是一位用戶一天」 |
+| v3 | 12/15 | 3.5 | 工具說明加上範例 SQL（有一題變差，退回 v2） |
+
+這張表就是你在面試時最有說服力的素材。
+
+## 文字題怎麼評？LLM-as-judge
+
+「報告寫得清不清楚」這種題目沒辦法用程式比對。做法是請另一個 LLM 依照你訂的**評分標準**打分，這叫 LLM-as-judge。
+
+```python title="s11_judge.py"
+from typing import Literal
+from pydantic import BaseModel
+from llm import client, MODEL
+
+class Verdict(BaseModel):
+    has_numbers: bool                  # 每個結論都有數字支持
+    mentions_risk: bool                # 有提到至少一個風險
+    no_made_up_data: bool              # 沒有出現資料裡沒有的數字
+    overall: Literal["pass", "fail"]
+    reason: str                        # 一句話說明
+
+def judge(report, source_data):
+    resp = client.messages.parse(
+        model=MODEL, max_tokens=500,
+        system="你是嚴格的數據報告審查者。只根據提供的資料判斷，不確定就判 fail。",
+        messages=[{"role": "user", "content":
+                   f"<data>{source_data}</data>\n<report>{report}</report>\n依照欄位逐項評分。"}],
+        output_format=Verdict,
+    )
+    return resp.parsed_output
+```
+
+三個讓評審更可靠的技巧：
+
+- **把標準拆成具體的是非題**，不要只問「這份報告好不好，1 到 10 分」。
+- **給評審原始資料**，它才能判斷有沒有亂編數字。
+- **自己抽查**：挑 10 份，自己也評一次，看你跟評審的判斷一不一致。不一致的話，先修評分標準，再相信評審。
+
+## 看 trace 找問題
+
+評估失敗時，答案只告訴你「錯了」，trace 才告訴你「為什麼錯」。常見的模式：
+
+- **沒先看 schema 就寫 SQL**：猜錯欄位名稱，來回修了好幾次 → 在 system prompt 強調先呼叫 `get_schema`。
+- **SQL 對了但口徑錯了**：例如沒扣退款 → 把口徑寫進 Skill 或做成專用工具。
+- **查到了但最後抄錯數字**：→ 要求它在回答裡附上 SQL 和原始結果。
+- **一直重試同一個錯誤**：→ 工具的錯誤訊息不夠具體。
+
+## 常見錯誤
+
+- **評估集只有簡單題。** 通過率 100% 但上線就出錯。一定要放你知道它會錯的題目。
+- **一次改很多地方再評估。** 結果變好或變壞，都不知道是哪個修改造成的。
+- **只跑一次就下結論。** AI 的輸出有隨機性，重要的比較可以每題跑 2 到 3 次。
+- **完全相信 LLM 評審。** 評審也會錯，要定期人工抽查。
+- **正解是用 Agent 自己的答案當標準。** 正解一定要你自己寫 SQL 算出來、確認過。
+- **評估集從來不更新。** 上線後遇到新的錯誤，就把它加進評估集，以後就不會再犯。
+
+## 練習題
+
+**題 1.** 為下面三個問題各寫一個正解 SQL：
+
+1. 哪個活動的淨營收最高？（回傳活動代碼）
+2. CP2026_09 的 ROI 是多少？
+3. 九月 1 日到 14 日，CP2026_09 每天平均有多少位不重複的參與者？
+
+<details>
+<summary>參考解答</summary>
+
+```sql
+-- 1
+SELECT campaign_id FROM daily_metrics
+GROUP BY campaign_id ORDER BY SUM(revenue_usd - refund_usd) DESC LIMIT 1;
+
+-- 2
+SELECT ROUND((SUM(revenue_usd - refund_usd) - SUM(promo_cost_usd)) / SUM(promo_cost_usd), 4)
+FROM daily_metrics WHERE campaign_id = 'CP2026_09';
+
+-- 3
+SELECT ROUND(AVG(n), 1) FROM (
+  SELECT date, COUNT(DISTINCT user_id) AS n FROM daily_metrics
+  WHERE campaign_id = 'CP2026_09' AND date BETWEEN '2026-09-01' AND '2026-09-14'
+  GROUP BY date);
+```
+
+第 1 題的正解是文字（活動代碼），`check` 函式要改成檢查答案裡有沒有出現這個代碼。
+
+</details>
+
+**題 2.** 你的 Agent 在評估集上的通過率是 14/15，但主管說實際使用時常常答錯。可能的原因是什麼？
+
+<details>
+<summary>參考解答</summary>
+
+評估集跟真實的問題不像。可能題目太簡單、太標準，而使用者會問得很模糊、用不同的說法、問資料裡沒有的東西。改善方法：收集真實使用者的問題（去掉敏感資訊）加進評估集，尤其是答錯的那些。
+
+</details>
+
+<Checklist
+	id="agent-s8"
+	items={[
+		'把 <code>CASES</code> 擴充到至少 15 題，包含 ROI、跨活動比較、日期區間、陷阱題和「應該說不知道」的題目',
+		'跑一次評估並存下結果，記錄通過率和平均步數',
+		'針對 FAIL 的題目看 trace 找原因，只改一處，再跑一次並做出前後比較表',
+		'用 <code>s11_judge.py</code> 評一份 Agent 寫的報告，再自己評一次，比較是否一致',
+		'把評估結果的比較表寫進 <code>ai-agent-lab</code> 的 README',
+	]}
+/>
+
+<Quiz
+	id="agent-s8"
+	questions={[
+		{ q: '你改了 system prompt 之後，怎麼確定 Agent 沒有變差？', options: ['問一題看看，對了就好', '憑感覺，新的 prompt 寫得比較詳細應該比較好', '重跑整套評估集，比較修改前後的通過率'], answer: 2, explain: '這就是 AI 開發版的「回歸測試」。有了評估集，你才能說「我把準確率從 X 提升到 Y」，而不是「我覺得變好了」。' },
+		{ q: '評估數字題的正確答案，應該從哪裡來？', options: ['讓 Agent 先跑一次，把它的答案當正解', '你自己寫 SQL 算出來並確認過', '請另一個 LLM 算'], answer: 1, explain: '正解必須是獨立、確認過的。用 Agent 自己的答案當正解，就永遠測不出錯誤。' },
+		{ q: '兩個版本的通過率都是 13/15，你還可以比較什麼？', options: ['沒有差別，隨便選一個', '平均步數、token 用量和花費時間', 'prompt 的長度'], answer: 1, explain: '結果一樣時，過程和成本就是差別。步數少的版本上線後更便宜、更快、也更穩定。' },
+		{ q: '使用 LLM-as-judge 時，下面哪個做法最能提高可靠度？', options: ['請它從 1 到 10 分打一個總分', '把標準拆成具體的是非題，並定期人工抽查', '用跟 Agent 一樣的 prompt'], answer: 1, explain: '具體的是非題比模糊的總分穩定得多。人工抽查能確認評審本身是可信的。' },
+	]}
+/>

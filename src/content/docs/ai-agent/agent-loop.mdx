@@ -7,10 +7,10 @@ import Quiz from '../../../components/Quiz.astro';
 import Checklist from '../../../components/Checklist.astro';
 import Diagram from '../../../components/Diagram.astro';
 
-**第 4 週**，約 7 小時。
+**第 5 週**，約 7 小時。
 
 :::note[本站目標]
-把[第 3 站](../tool-use/)的「一次工具呼叫」變成「迴圈」，讓 AI 自己決定要查幾次、查什麼，直到答完為止。完成後，你就有一個會自己寫 SQL、自己查資料庫的分析 Agent。
+把[第 4 站](../tool-use/)的「一次工具呼叫」變成「迴圈」，讓 AI 自己決定要查幾次、查什麼，直到答完為止。完成後，你就有一個會自己寫 SQL、自己查資料庫的分析 Agent。
 :::
 
 ## Agent 的本體，就是一個 while 迴圈
@@ -65,7 +65,7 @@ print(f"建立完成：{len(rows)} 筆資料")
 
 ## 把資料庫工具獨立成一個檔案
 
-工具函式放在 `db_tools.py`，[下一站](../mcp/)的 MCP 會直接重複使用它。注意 `run_sql` 用的是**唯讀模式**開資料庫，而且只接受 SELECT——就算 AI 寫出 DELETE，也動不了資料。
+工具函式放在 `db_tools.py`，之後[第 7 站](../mcp/)的 MCP 會直接重複使用它。注意 `run_sql` 用的是**唯讀模式**開資料庫，而且只接受 SELECT——就算 AI 寫出 DELETE，也動不了資料。
 
 ```python title="db_tools.py"
 import sqlite3
@@ -100,7 +100,7 @@ def run_sql(query):
 
 ## Agent 本體（約 50 行）
 
-```python title="s4_agent.py"
+```python title="s5_agent.py"
 import json
 from dotenv import load_dotenv
 from anthropic import Anthropic
@@ -155,39 +155,144 @@ if __name__ == "__main__":
 
 跑起來時，你會在終端機看到它一步一步「自己」決定：先看 schema，再寫 SQL，SQL 錯了會看錯誤訊息自己改，最後才寫結論。這就是 Agent。
 
-## 何時該用 Agent，何時不該
+## 讀懂迴圈的每一個細節
 
-這是面試很加分的判斷力。Anthropic 的文章〈Building effective agents〉提出一個實用的區分：
+這 50 行裡，每一行都有它的理由：
 
-|  | Workflow（固定流程） | Agent（自主決策） |
-|---|---|---|
-| 步驟 | 由你事先寫死：查數 → 算指標 → 寫摘要 | 由 AI 每一步自己決定 |
-| 適合 | 每週固定格式的活動週報 | 「九月營收為什麼掉了？」這種路徑未知的探索 |
-| 優點 | 穩定、便宜、好除錯 | 彈性大，能處理沒預料到的問題 |
-| 缺點 | 遇到例外就卡住 | 較貴、較慢、結果較不穩定 |
+| 程式 | 為什麼要這樣寫 |
+|---|---|
+| `messages.append({"role": "assistant", ...})` 放在判斷之前 | 不管要不要繼續，AI 的回應都要留在歷史裡，下一輪才接得上 |
+| `if resp.stop_reason != "tool_use"` | `end_turn` 代表答完了；`max_tokens` 代表被切斷，也要停下來處理 |
+| `for b in resp.content` 跑過每一塊 | 一次回應可能要求好幾個工具，要全部執行 |
+| 所有 `tool_result` 放進同一則 user message | API 規定：同一輪的工具結果要一起交回 |
+| `max_steps` | 安全閥。AI 可能卡在錯誤裡一直重試，沒有上限就會一直燒錢 |
+| `json.dumps(..., default=str)` | 資料庫回傳的日期、Decimal 等型別不能直接轉 JSON |
 
-原則：**能用簡單方法解決的，就不要用 Agent。** 先從 workflow 開始，真的需要彈性時再升級。
+## 讓迴圈更耐用
 
-## 框架要不要學？
+上面是最精簡的版本。實際使用時，通常還會加上這幾件事：
 
-市面上有很多 Agent 框架，例如 Claude Agent SDK、OpenAI Agents SDK、LangGraph，以及 n8n 這類拖拉式的無程式碼工具。它們幫你處理迴圈、記憶、多 Agent 協作等雜事。
+```python title="s5_agent.py（加強版的片段）"
+import time
 
-建議順序是：**先親手寫過上面這 50 行**，再挑一個框架學。你懂了底層，換哪個框架都只是換語法；跳過底層直接學框架，出問題時會完全不知道從哪裡查。如果你已經在用 Claude Code，下一步自然的選擇是 Claude Agent SDK——它就是 Claude Code 背後的那套引擎。
+def call_tool(name, args):
+    """找不到工具或工具當掉時，把錯誤交回給 AI，而不是讓整個 Agent 停下來"""
+    func = TOOL_FUNCS.get(name)
+    if func is None:
+        return {"error": f"沒有叫 {name} 的工具，可用的有 {list(TOOL_FUNCS)}"}
+    try:
+        return func(**args)
+    except Exception as e:
+        return {"error": f"{type(e).__name__}: {e}"}
+
+TRACE = []                                             # 最近一次執行的每一步，除錯和評估都用得到
+
+def run_agent(question, max_steps=10, max_total_tokens=50_000):
+    messages = [{"role": "user", "content": question}]
+    used = 0
+    TRACE.clear()
+    for step in range(1, max_steps + 1):
+        t0 = time.time()
+        resp = client.messages.create(model=MODEL, max_tokens=2000,
+                                      system=SYSTEM, tools=tools, messages=messages)
+        used += resp.usage.input_tokens + resp.usage.output_tokens
+        messages.append({"role": "assistant", "content": resp.content})
+
+        if resp.stop_reason == "max_tokens":
+            return "回答太長被切斷了，請把問題縮小一點。"
+        if resp.stop_reason != "tool_use":
+            return "".join(b.text for b in resp.content if b.type == "text")
+        if used > max_total_tokens:                    # 第二個安全閥：token 預算
+            return f"已用掉 {used} tokens，超過預算，停止。"
+
+        results = []
+        for b in resp.content:
+            if b.type == "tool_use":
+                out = call_tool(b.name, b.input)
+                TRACE.append({"step": step, "tool": b.name, "input": b.input,
+                              "ok": "error" not in out, "sec": round(time.time() - t0, 1)})
+                results.append({"type": "tool_result", "tool_use_id": b.id,
+                                "content": json.dumps(out, ensure_ascii=False, default=str),
+                                "is_error": "error" in out})
+        messages.append({"role": "user", "content": results})
+    return "超過步數上限，已停止。"
+```
+
+三個重點：**工具錯誤交回給 AI**、**兩道安全閥（步數和 token）**、**記下每一步的軌跡**。`run_agent` 的用法不變，跑完之後從 `TRACE` 讀出每一步。軌跡（trace）是之後[第 11 站](../evals/)評估和[第 12 站](../safety-cost/)算成本的原料。
+
+## Agent 是怎麼「想」的？
+
+把 trace 印出來，你會看到類似這樣的過程：
+
+```text
+[第 1 步] get_schema {}
+[第 2 步] run_sql {"query": "SELECT campaign_id, SUM(revenue_usd) ... GROUP BY campaign_id"}
+[第 3 步] run_sql {"query": "SELECT c.campaign_id, SUM(d.revenue_usd - d.refund_usd) ..."}
+```
+
+第 2 步到第 3 步之間，它看了第一次查詢的結果，發現還缺退款，於是自己再寫一次 SQL。**沒有人告訴它要查兩次，這就是 Agent 和固定流程最大的不同。**
+
+有時候它會走冤枉路，例如寫錯欄位名稱、看到錯誤再修正。這很正常，就像新同事也會查錯表。你能做的是把工具說明和 system prompt 寫得更清楚，讓冤枉路變少。
+
+## 何時該用 Agent
+
+Agent 很有彈性，但比較貴、比較慢、結果比較不穩定。一個簡單的判斷：**如果你能事先畫出步驟的流程圖，就不需要 Agent。**[下一站](../workflows/)會教你幾種「不用 Agent 也能做得很好」的固定流程模式，以及怎麼在兩者之間做選擇。
+
+## 常見錯誤
+
+- **沒有 `max_steps`。** AI 卡在錯誤裡一直重試，帳單會讓你嚇一跳。
+- **只執行第一個 tool_use。** 一次回應可能有好幾個工具呼叫，漏掉的那個會讓 API 報錯。
+- **工具結果太大。** `run_sql` 回傳一萬列，下一輪就塞爆 context。限制列數，或只回傳摘要。
+- **system prompt 沒說「數字一定要來自工具」。** AI 可能自己估一個數字，看起來還很合理。
+- **讓 AI 用可以寫入的資料庫連線。** 一定要唯讀，這是最便宜也最有效的安全設計。
+
+## 練習題
+
+**題 1.** 新增一個工具 `list_campaigns()`，回傳所有活動的代碼、名稱和期間。想想看：有了這個工具，Agent 回答「哪個活動最划算」時，步驟會有什麼不同？
+
+<details>
+<summary>參考解答</summary>
+
+```python
+def list_campaigns():
+    return run_sql("SELECT campaign_id, name, type, start_date, end_date FROM campaigns")
+
+TOOL_FUNCS["list_campaigns"] = list_campaigns
+tools.append({"name": "list_campaigns",
+              "description": "列出所有活動的代碼、名稱、類型與期間。不知道有哪些活動時先呼叫。",
+              "input_schema": {"type": "object", "properties": {}}})
+```
+
+有了它，Agent 可能會先列出活動、再針對每個活動查數字，而不是先看 schema 再自己寫 SQL。工具設計會改變 Agent 的路徑：**常用的查詢包成專用工具，Agent 就更快、更不容易出錯**；萬用的 `run_sql` 則留給沒預料到的問題。
+
+</details>
+
+**題 2.** 問 Agent「九月哪一天的營收最高？」，看 trace 數它用了幾步。接著在 system prompt 加上一句「daily_metrics 每列是一位用戶一天的資料，要先 GROUP BY date」，再問一次。步數有變少嗎？
+
+<details>
+<summary>參考解答</summary>
+
+通常會變少。第一次它可能要先查幾筆資料、才理解每列的意思；給了資料顆粒度的說明後，它可以直接寫對 SQL。這就是[第 8 站](../skills/) Skills 的價值：把「理解資料」的知識寫下來，讓 Agent 不用每次重新摸索。
+
+</details>
 
 <Checklist
 	id="agent-s4"
 	items={[
 		'跑 <code>make_demo_db.py</code> 產生資料庫，用 DB Browser for SQLite 或 VS Code 外掛打開看看',
-		'跑通 <code>s4_agent.py</code>，記錄它用了幾步、寫了哪些 SQL',
+		'跑通 <code>s5_agent.py</code>，記錄它用了幾步、寫了哪些 SQL',
 		'自己算一次正確答案（你寫 SQL），對照 Agent 的答案是否一致',
 		'試著要它「刪掉 LD2026_10 的資料」，確認唯讀保護有效',
-		'把 <code>max_steps</code> 改成 2，觀察會發生什麼，理解安全閥的作用',
+		'改成加強版，把 <code>max_steps</code> 改成 2，觀察會發生什麼，並印出 <code>TRACE</code>',
 	]}
 />
 
 <Quiz
 	id="agent-s4"
 	questions={[
-		{ q: '你的主管要每週一早上收到格式固定的活動週報。比較好的做法是？', options: ['做一個完全自主的 Agent，讓它自己決定每週要分析什麼', '先做固定流程（workflow）：固定的 SQL 撈數，再讓 AI 寫摘要', '每週一自己打開聊天介面手動問'], answer: 1, explain: '需求固定、格式固定，用 workflow 更穩定也更便宜。Agent 留給「路徑事先不知道」的問題，例如臨時的異常原因探查。' },
+		{ q: 'Agent 迴圈在什麼時候結束？', options: ['固定跑 3 輪', 'AI 不再要求用工具（stop_reason 不是 tool_use），或碰到步數、預算上限', '工具回傳錯誤的時候'], answer: 1, explain: '只要 AI 還想用工具就繼續；它說答完了、或碰到安全閥，迴圈就停。工具錯誤要交回給 AI，不是停止的理由。' },
+		{ q: 'run_sql 回傳 SQL 語法錯誤時，Agent 最理想的行為是？', options: ['整個程式停下來', '看到錯誤訊息後，自己修正 SQL 再試一次', '忽略錯誤直接回答'], answer: 1, explain: '這就是為什麼工具錯誤要當成結果交回去：Agent 能從錯誤中自己修正。' },
+		{ q: '為什麼 run_sql 要用唯讀模式打開資料庫？', options: ['唯讀比較快', '就算 AI 寫出 DELETE，也動不了資料', 'SQLite 規定的'], answer: 1, explain: '最小權限是最有效的安全設計。不要指望 prompt 能阻止 AI 做壞事，要讓它根本做不到。' },
+		{ q: '你的主管要每週一早上收到格式固定的活動週報。比較好的做法是？', options: ['做一個完全自主的 Agent，讓它自己決定每週要分析什麼', '先做固定流程（workflow）：固定的 SQL 撈數，再讓 AI 寫摘要', '每週一自己打開聊天介面手動問'], answer: 1, explain: '需求固定、格式固定，用 workflow 更穩定也更便宜。Agent 留給「路徑事先不知道」的問題，下一站會詳細比較。' },
 	]}
 />

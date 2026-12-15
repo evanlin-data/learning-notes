@@ -1,13 +1,13 @@
 ---
 title: Tool Use：給 AI 一雙手
-description: 理解 AI 如何使用工具，並寫出第一個能查活動數據的工具。整條路線最關鍵的一站。
+description: 理解 AI 如何使用工具，寫出第一個能查活動數據的工具，並學會寫好工具說明、處理工具錯誤和控制 AI 何時用工具。整條路線最關鍵的一站。
 ---
 
 import Quiz from '../../../components/Quiz.astro';
 import Checklist from '../../../components/Checklist.astro';
 import Diagram from '../../../components/Diagram.astro';
 
-**第 3 週**，約 6 小時。整條路線最關鍵的一站。
+**第 4 週**，約 6 小時。整條路線最關鍵的一站。
 
 :::note[本站目標]
 理解 AI 如何「使用工具」，並寫出第一個能查活動數據的工具。搞懂這站，後面的 Agent、MCP 都只是在這個基礎上延伸。
@@ -29,11 +29,11 @@ import Diagram from '../../../components/Diagram.astro';
 
 - **name**：工具名稱，例如 `get_campaign_metrics`
 - **description**：**最重要的欄位**。AI 完全是看這段文字決定「什麼時候該用這個工具」，所以要寫清楚它做什麼、何時該用、回傳什麼。
-- **input_schema**：參數的格式（用 JSON Schema 寫），例如需要一個字串 `campaign_id`。
+- **input_schema**：參數的格式（用 JSON Schema 寫，跟[第 3 站](../structured-output/)一樣），例如需要一個字串 `campaign_id`。
 
 ## 完整程式：會查活動數據的 AI
 
-```python title="s3_tool.py"
+```python title="s4_tool.py"
 import json
 from dotenv import load_dotenv
 from anthropic import Anthropic
@@ -90,28 +90,145 @@ messages.append({"role": "user", "content": [{
 
 # ⑥ 第二次呼叫：AI 根據數據寫回答
 resp2 = client.messages.create(model=MODEL, max_tokens=800, tools=tools, messages=messages)
-print(resp2.content[0].text)
+print(next(b.text for b in resp2.content if b.type == "text"))
 ```
 
-## 三個新手常踩的坑
+## 寫好工具說明的五個原則
 
-- **description 寫太短。** 只寫「查數據」，AI 不知道何時該用、該傳什麼。把它當成寫給新同事的說明。
-- **出錯就讓程式當掉。** 更好的做法是把錯誤訊息當結果回傳（像上面的 `error`），AI 看到後常常會自己修正，例如換一個正確的活動代碼再試。
+AI 是看說明書挑工具的，說明書寫得好不好，直接決定它會不會用錯。
+
+1. **說清楚何時該用、何時不該用。** 例如「只查單一活動；要比較多個活動請用 compare_campaigns」。
+2. **寫出回傳的內容和單位。** 「美元」、「已扣除退款」這類資訊，AI 不會自己知道。
+3. **參數要有說明和範例。** `campaign_id` 的格式是什麼？日期要寫 `2026-09-01` 還是 `9/1`？
+4. **名稱用動詞開頭、一看就懂。** `get_campaign_metrics` 比 `tool1` 或 `campaign` 好太多。
+5. **工具不要太多、功能不要重疊。** 兩個工具都能查營收，AI 就會猶豫要用哪個。
+
+把說明書當成寫給新同事的交接文件。你會怎麼跟一個聰明但第一天上班的人解釋這個系統，就怎麼寫。
+
+## 工具出錯時怎麼辦
+
+工具一定會出錯：查不到資料、參數格式錯、資料庫連不上。**不要讓程式當掉，把錯誤訊息當成結果交回給 AI。** AI 看到錯誤後，常常會自己修正，例如換一個正確的活動代碼再試一次。
+
+`tool_result` 可以加上 `is_error` 標記，讓 AI 更清楚這是一次失敗：
+
+```python
+messages.append({"role": "user", "content": [{
+    "type": "tool_result",
+    "tool_use_id": tool_call.id,
+    "content": "找不到活動 XX2026_01，可用的有 CB2026_08、CP2026_09",
+    "is_error": True,
+}]})
+```
+
+錯誤訊息寫得越具體越好：「找不到」不如「找不到，可用的有這些」，後者讓 AI 能自己修正。
+
+## 控制 AI 什麼時候用工具
+
+預設情況下，AI 自己判斷要不要用工具（`tool_choice` 是 `auto`）。有時候你想強制它：
+
+```python
+# 一定要用某個工具（例如你只想要它抽取參數）
+tool_choice={"type": "tool", "name": "get_campaign_metrics"}
+
+# 一定要用工具，但讓它自己選哪一個
+tool_choice={"type": "any"}
+
+# 這一輪不准用工具
+tool_choice={"type": "none"}
+```
+
+另外，AI 可能在**同一次回應裡要求好幾個工具**，例如同時查兩個活動。這時候 `resp.content` 會有好幾個 `tool_use` 區塊，你要全部執行，再把所有結果放在**同一則** user message 裡一起交回去。[下一站](../agent-loop/)的程式會處理這種情況。
+
+如果希望工具的參數一定符合 schema，可以在工具定義加上 `"strict": True`，用的是跟第 3 站結構化輸出一樣的機制。
+
+## 常見錯誤
+
+- **description 寫太短。** 只寫「查數據」，AI 不知道何時該用、該傳什麼。
+- **出錯就讓程式當掉。** 把錯誤訊息當結果回傳，AI 常常會自己修正。
 - **忘了把 assistant 的回應加回去。** tool_result 必須接在對應的 tool_use 之後，順序錯了 API 會報錯。
+- **`tool_use_id` 對不上。** 每個 tool_result 都要填對應那次呼叫的 id。
+- **工具回傳一大堆資料。** 回傳整張表會塞爆 context 又很貴，只回傳需要的欄位和列數。
+- **以為 AI 會照你的意思算數。** 讓工具回傳原始數字，計算交給程式或 SQL，AI 負責解讀。
+
+## 練習題
+
+**題 1.** 新增一個工具 `calc_roi(net_revenue, cost)`，回傳 ROI。寫出工具函式和給 AI 的說明書。
+
+<details>
+<summary>參考解答</summary>
+
+```python
+def calc_roi(net_revenue, cost):
+    if cost == 0:
+        return {"error": "活動成本為 0，無法計算 ROI"}
+    return {"roi": round((net_revenue - cost) / cost, 4)}
+
+tools.append({
+    "name": "calc_roi",
+    "description": "計算活動 ROI = (淨營收 - 活動成本) / 活動成本。"
+                   "淨營收請先用 get_campaign_metrics 查出營收與退款後相減。"
+                   "回傳小數，例如 0.25 代表 25%。",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "net_revenue": {"type": "number", "description": "淨營收（美元）"},
+            "cost": {"type": "number", "description": "活動成本（美元）"},
+        },
+        "required": ["net_revenue", "cost"],
+    },
+})
+```
+
+接著問「CP2026_09 的 ROI 是多少？」，你會發現它要先查數據、再算 ROI，需要呼叫**兩次**工具，但 `s4_tool.py` 只處理一次就卡住了。這就是下一站要解決的問題。
+
+</details>
+
+**題 2.** 下面這個工具說明有什麼問題？請改寫。
+
+```python
+{"name": "query", "description": "查資料",
+ "input_schema": {"type": "object", "properties": {"q": {"type": "string"}}}}
+```
+
+<details>
+<summary>參考解答</summary>
+
+名稱和說明都太模糊，AI 不知道能查什麼、何時該用；參數 `q` 沒有說明，也沒有標示必填。改寫範例：
+
+```python
+{"name": "get_store_sales",
+ "description": "查詢單一門市在指定日期區間的營收與訂單數（新台幣，已扣退款）。"
+                "當使用者問到某間門市的業績時使用。",
+ "input_schema": {
+     "type": "object",
+     "properties": {
+         "store_id": {"type": "integer", "description": "門市編號，例如 3"},
+         "start_date": {"type": "string", "description": "開始日期，格式 2026-09-01"},
+         "end_date": {"type": "string", "description": "結束日期（含），格式 2026-09-30"},
+     },
+     "required": ["store_id", "start_date", "end_date"],
+ }}
+```
+
+</details>
 
 <Checklist
 	id="agent-s3"
 	items={[
-		'跑通 <code>s3_tool.py</code>，印出 AI 想呼叫的工具和參數',
+		'跑通 <code>s4_tool.py</code>，印出 AI 想呼叫的工具和參數',
 		'問一個不存在的活動（例如 XX2026_01），觀察 AI 看到 error 後怎麼回應',
 		'問一個「不需要工具」的問題（例如「什麼是淨營收？」），確認 stop_reason 直接是 end_turn',
-		'新增第二個工具 <code>calc_roi(net_revenue, cost)</code>，問「CP2026_09 的 ROI 是多少？」——這時候你會發現需要呼叫兩次工具，程式卡住了。這就是下一站要解決的問題',
+		'完成練習題 1，問「CP2026_09 的 ROI 是多少？」，觀察程式卡在哪裡',
+		'問「比較 CB2026_08 和 CP2026_09 的營收」，觀察它是否在同一次回應裡要求兩個工具呼叫',
 	]}
 />
 
 <Quiz
 	id="agent-s3"
 	questions={[
-		{ q: '在 tool use 中，是誰真正執行了 get_campaign_metrics 這個函式？', options: ['Claude 在雲端執行', 'Anthropic 的伺服器幫你執行', '你自己的 Python 程式'], answer: 2, explain: 'Claude 只負責「決定要用什麼工具、傳什麼參數」，執行永遠在你這邊。這也是為什麼你可以完全掌控工具的權限——例如只允許讀、不允許寫。' },
+		{ q: '在 tool use 中，是誰真正執行了 get_campaign_metrics 這個函式？', options: ['Claude 在雲端執行', 'Anthropic 的伺服器幫你執行', '你自己的 Python 程式'], answer: 2, explain: 'Claude 只負責「決定要用什麼工具、傳什麼參數」，執行永遠在你這邊。這也是為什麼你可以完全掌控工具的權限，例如只允許讀、不允許寫。' },
+		{ q: 'AI 用錯工具的時候，最先該檢查的是？', options: ['模型夠不夠大', '工具的 description 有沒有寫清楚何時該用', 'temperature'], answer: 1, explain: 'AI 是看說明書挑工具的。說明寫清楚「做什麼、何時用、回傳什麼」，通常就能解決大部分用錯工具的問題。' },
+		{ q: '工具查不到資料時，比較好的處理方式是？', options: ['讓程式丟出例外、停止執行', '把具體的錯誤訊息當成 tool_result 回傳給 AI', '回傳空字串'], answer: 1, explain: '具體的錯誤訊息（例如「找不到，可用的有這些」）能讓 AI 自己修正，再試一次。' },
+		{ q: 'AI 在同一次回應裡要求了兩個工具呼叫，你應該？', options: ['只執行第一個', '兩個都執行，把兩個 tool_result 放在同一則 user message 一起交回', '兩個都執行，分成兩則 user message 交回'], answer: 1, explain: '同一次回應的所有 tool_use，結果要放在緊接著的同一則 user message 裡，每個都對應自己的 tool_use_id。' },
 	]}
 />

@@ -6,6 +6,8 @@
  * 不傳參數就是 AI Agent 路線；其他路線傳入 stations、lines、prefix：
  *   <RouteMap prefix="sql-ch" lines={[...]} stations={[...]} />
  * station.soon = true 代表還沒寫好，會顯示成不能點的灰色站。
+ * station.key 可以直接指定這一站的 checklist id（不寫就用 prefix + n）。
+ * 路線重排、站號改變時用它保留讀者的舊進度。
  */
 interface Station {
 	n: number;
@@ -15,6 +17,7 @@ interface Station {
 	line: string;
 	items: number;
 	soon?: boolean;
+	key?: string;
 }
 interface Line {
 	key: string;
@@ -30,21 +33,29 @@ interface Props {
 
 const AGENT_LINES: Line[] = [
 	{ key: 'base', color: '#0E8A8C', label: '基礎線：理解 AI、會用程式呼叫' },
-	{ key: 'core', color: '#3F4FC0', label: '核心線：Agent 的手、迴圈、插座、SOP' },
-	{ key: 'adv', color: '#C98A12', label: '進階線：讓它可靠、不出事' },
-	{ key: 'end', color: '#B8325A', label: '終點：作品集專案' },
+	{ key: 'core', color: '#3F4FC0', label: '核心線：工具、迴圈與流程設計' },
+	{ key: 'eco', color: '#6B4FA0', label: '生態線：MCP、Skills、RAG 與記憶' },
+	{ key: 'adv', color: '#C98A12', label: '上線線：評估、安全、成本與多 Agent' },
+	{ key: 'end', color: '#B8325A', label: '終點：作品集專案與複習' },
 ];
+// key 沿用舊版 10 站的 checklist id（agent-s0～s9），讀者原本的進度不會不見
 const AGENT_STATIONS: Station[] = [
-	{ n: 0, title: '起點：AI Agent 到底是什麼', week: '第 1 週', slug: 'what-is-agent', line: 'base', items: 3 },
-	{ n: 1, title: 'LLM 與 Prompt', week: '第 1 週', slug: 'llm-prompt', line: 'base', items: 4 },
-	{ n: 2, title: '用程式叫 AI', week: '第 2 週', slug: 'api', line: 'base', items: 4 },
-	{ n: 3, title: 'Tool Use：給 AI 一雙手', week: '第 3 週', slug: 'tool-use', line: 'core', items: 4 },
-	{ n: 4, title: 'Agent Loop：第一個 Agent', week: '第 4 週', slug: 'agent-loop', line: 'core', items: 5 },
-	{ n: 5, title: 'MCP：AI 世界的 USB-C', week: '第 5 週', slug: 'mcp', line: 'core', items: 4 },
-	{ n: 6, title: 'Skills：Agent 的 SOP 手冊', week: '第 6 週', slug: 'skills', line: 'core', items: 4 },
-	{ n: 7, title: 'RAG、記憶與 Context', week: '第 7 週', slug: 'rag-memory', line: 'adv', items: 3 },
-	{ n: 8, title: '評估與安全', week: '第 7 週', slug: 'eval-safety', line: 'adv', items: 4 },
-	{ n: 9, title: '畢業專案：Campaign 分析 Agent', week: '第 8 週', slug: 'capstone', line: 'end', items: 7 },
+	{ n: 0, title: '起點：AI Agent 到底是什麼', week: '第 1 週', slug: 'what-is-agent', line: 'base', items: 4, key: 'agent-s0' },
+	{ n: 1, title: 'LLM 與 Prompt', week: '第 1 週', slug: 'llm-prompt', line: 'base', items: 5, key: 'agent-s1' },
+	{ n: 2, title: '用程式叫 AI：API 入門', week: '第 2 週', slug: 'api', line: 'base', items: 5, key: 'agent-s2' },
+	{ n: 3, title: '結構化輸出與錯誤處理', week: '第 3 週', slug: 'structured-output', line: 'base', items: 5, key: 'agent-structured' },
+	{ n: 4, title: 'Tool Use：給 AI 一雙手', week: '第 4 週', slug: 'tool-use', line: 'core', items: 5, key: 'agent-s3' },
+	{ n: 5, title: 'Agent Loop：第一個 Agent', week: '第 5 週', slug: 'agent-loop', line: 'core', items: 5, key: 'agent-s4' },
+	{ n: 6, title: 'Workflow 模式：不一定要 Agent', week: '第 6 週', slug: 'workflows', line: 'core', items: 5, key: 'agent-workflows' },
+	{ n: 7, title: 'MCP：AI 世界的 USB-C', week: '第 7 週', slug: 'mcp', line: 'eco', items: 5, key: 'agent-s5' },
+	{ n: 8, title: 'Skills 與 Claude Code', week: '第 8 週', slug: 'skills', line: 'eco', items: 5, key: 'agent-s6' },
+	{ n: 9, title: 'RAG：讓 Agent 查文件', week: '第 9 週', slug: 'rag', line: 'eco', items: 5, key: 'agent-s7' },
+	{ n: 10, title: '記憶與 Context Engineering', week: '第 9 週', slug: 'memory-context', line: 'eco', items: 4, key: 'agent-memory' },
+	{ n: 11, title: '評估：證明它答得對', week: '第 10 週', slug: 'evals', line: 'adv', items: 5, key: 'agent-s8' },
+	{ n: 12, title: '安全與成本', week: '第 10 週', slug: 'safety-cost', line: 'adv', items: 5, key: 'agent-safety' },
+	{ n: 13, title: '多 Agent 與 Agent SDK', week: '第 11 週', slug: 'multi-agent', line: 'adv', items: 5, key: 'agent-multi' },
+	{ n: 14, title: '畢業專案：Campaign 分析 Agent', week: '第 12 週', slug: 'capstone', line: 'end', items: 7, key: 'agent-s9' },
+	{ n: 15, title: '總結、名詞速查與面試題', week: '複習', slug: 'wrap-up', line: 'end', items: 3, key: 'agent-wrap' },
 ];
 
 const { stations = AGENT_STATIONS, lines = AGENT_LINES, prefix = 'agent-s' } = Astro.props;
@@ -55,7 +66,7 @@ const COLORS = Object.fromEntries(lines.map((l) => [l.key, l.color]));
 	<ol>
 		{
 			stations.map((s) => (
-				<li style={`--c:${COLORS[s.line]}`} data-station={`${prefix}${s.n}`} data-items={s.items} class:list={{ soon: s.soon }}>
+				<li style={`--c:${COLORS[s.line]}`} data-station={s.key ?? `${prefix}${s.n}`} data-items={s.items} class:list={{ soon: s.soon }}>
 					{s.soon ? (
 						<span class="stn">
 							<span class="dot">{s.n}</span>

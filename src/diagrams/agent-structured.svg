@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 270" role="img" aria-label="結構化輸出：用 JSON schema 規定格式，程式直接取用欄位"><defs><marker id="stok" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10z" fill="#18202C"/></marker><marker id="stot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10z" fill="#0E8A8C"/></marker><marker id="stoi" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10z" fill="#3F4FC0"/></marker><marker id="stog" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10z" fill="#C98A12"/></marker><marker id="stor" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10z" fill="#B8325A"/></marker><marker id="stop" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10z" fill="#6B4FA0"/></marker></defs>
+<rect x="10" y="95" width="150" height="70" rx="10" fill="#fff" stroke="#18202C" stroke-width="1.5"/><text x="85.0" y="126.9" text-anchor="middle" fill="#18202C" font-size="14" font-weight="700">活動描述</text><text x="85.0" y="144.9" text-anchor="middle" fill="#18202C" font-size="11.5">八月滿千送百…</text>
+<line x1="162" y1="130" x2="212" y2="130" stroke="#18202C" stroke-width="2" marker-end="url(#stok)"/>
+<rect x="214" y="85" width="170" height="90" rx="10" fill="#3F4FC0"/><text x="299.0" y="126.9" text-anchor="middle" fill="#fff" font-size="14" font-weight="700">Claude</text><text x="299.0" y="144.9" text-anchor="middle" fill="#fff" font-size="11.5">＋ JSON schema</text>
+<line x1="386" y1="130" x2="436" y2="130" stroke="#0E8A8C" stroke-width="2" marker-end="url(#stot)"/>
+<rect x="438" y="45" width="272" height="170" rx="10" fill="#18202C"/>
+<text x="452" y="74" font-size="13" fill="#E3F3EA" style="font-family:ui-monospace,Menlo,monospace">{</text>
+<text x="468" y="98" font-size="13" fill="#E3F3EA" style="font-family:ui-monospace,Menlo,monospace">"campaign_type": "cashback",</text>
+<text x="468" y="122" font-size="13" fill="#E3F3EA" style="font-family:ui-monospace,Menlo,monospace">"target_segment": "全體會員",</text>
+<text x="468" y="146" font-size="13" fill="#E3F3EA" style="font-family:ui-monospace,Menlo,monospace">"main_kpi": "淨營收",</text>
+<text x="468" y="170" font-size="13" fill="#E3F3EA" style="font-family:ui-monospace,Menlo,monospace">"has_cost": true</text>
+<text x="452" y="194" font-size="13" fill="#E3F3EA" style="font-family:ui-monospace,Menlo,monospace">}</text>
+<text x="10" y="30" font-size="13" fill="#B8325A" text-anchor="start">沒有 schema：「好的，以下是分析：…」格式每次可能不同，程式讀不了</text>
+<text x="710" y="245" font-size="12.5" fill="#586374" text-anchor="end">每次都是同樣的欄位，程式可以直接存進資料庫、算加總</text>
+</svg>

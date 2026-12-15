@@ -1,13 +1,13 @@
 ---
-title: Skills：給 Agent 一本 SOP 手冊
-description: 分清楚 Tool、MCP、Skill 各自負責什麼，並寫一個搭配 MCP server 的 Skill，讓 Agent 知道團隊怎麼做分析。
+title: Skills 與 Claude Code：給 Agent 一本 SOP 手冊
+description: 分清楚 Tool、MCP、Skill 各自負責什麼，寫一個搭配 MCP server 的 Skill，並把 Claude Code 的 CLAUDE.md、slash command、subagent、hooks 用到位。
 ---
 
 import Quiz from '../../../components/Quiz.astro';
 import Checklist from '../../../components/Checklist.astro';
 import Diagram from '../../../components/Diagram.astro';
 
-**第 6 週**，約 5–6 小時。
+**第 8 週**，約 5–6 小時。
 
 :::note[本站目標]
 分清楚 Tool、MCP、Skill 各自負責什麼，並寫一個搭配你 MCP server 的 Skill，讓 Agent 不只「能查資料」，還「知道你們團隊怎麼做分析」。
@@ -15,7 +15,7 @@ import Diagram from '../../../components/Diagram.astro';
 
 ## 工具給能力，Skill 給做法
 
-[第 5 站](../mcp/)之後，Agent 已經能查資料庫了。但它還不知道：淨營收要不要扣掉測試帳號的訂單？抽獎活動的成本該怎麼算？週報要用什麼格式？這些「團隊知識和做事方法」，就是 Skill 要裝的東西。
+[第 7 站](../mcp/)之後，Agent 已經能查資料庫了。但它還不知道：淨營收要不要扣掉測試帳號的訂單？抽獎活動的成本該怎麼算？週報要用什麼格式？這些「團隊知識和做事方法」，就是 Skill 要裝的東西。
 
 :::tip[比喻]
 MCP 像是給新同事開好系統權限；Skill 像是交給他一本部門 SOP——「做活動週報時，先查這三張表、注意這兩個口徑陷阱、照這個格式寫」。有權限沒 SOP，他會亂做；有 SOP 沒權限，他做不了。
@@ -25,8 +25,10 @@ MCP 像是給新同事開好系統權限；Skill 像是交給他一本部門 SOP
 
 一個 Skill 就是一個資料夾，裡面一定有一份 `SKILL.md`，也可以放範本、參考文件、腳本。
 
+在 Claude Code 裡，專案的 Skill 放在 `.claude/skills/` 底下（只給自己用的放 `~/.claude/skills/`）：
+
 ```text title="資料夾結構"
-campaign-report/
+.claude/skills/campaign-report/
 ├── SKILL.md              # 必要：名稱、何時使用、步驟
 ├── metrics.md            # 參考：指標口徑詳細定義
 ├── template.md           # 範本：週報格式
@@ -75,17 +77,114 @@ description: 撰寫活動成效報告時使用。觸發情境：活動週報、c
 | CLAUDE.md | 專案層級的常駐說明 | 辦公室牆上的公告 | 每次都要知道的專案規則 |
 | Subagent | 被派去處理子任務的另一個 Agent | 派一位同事去處理 | 任務可拆開並行，或要隔離大量雜訊 |
 
-## 順便把 Claude Code 用到位
+## 寫好 Skill 的原則
 
-Claude Code 本身就是一個成熟的 Agent，用好它也是一種能力展示。除了 Skill 和 MCP，值得認識的還有：**CLAUDE.md**（放在專案根目錄，寫專案規則，每次啟動都會讀）、**自訂 slash command**（把常用指令存成捷徑）、**subagent**（把子任務交給獨立的 Agent，主對話保持乾淨）、**hooks**（在特定事件自動執行腳本，例如每次改完檔就跑檢查）。
+- **description 決定一切。** 寫清楚「什麼情境要用」，把使用者可能說的關鍵字放進去，例如「週報、成效、ROI」。
+- **步驟寫成條列，一步一件事。** 跟寫給新同事的 SOP 一樣。
+- **把「容易錯的地方」寫出來。** 常見錯誤清單往往比步驟更有價值，因為那是你踩過坑才知道的。
+- **SKILL.md 保持精簡，細節放附檔。** 官方建議 SKILL.md 在 500 行以內，口徑細節、範本、範例放在旁邊的檔案，需要時才讀。
+- **能用腳本檢查的就附腳本。** 例如 `check_totals.py` 驗證加總，比請 AI「仔細檢查」可靠得多。
+
+Skill 也可以手動叫用：在 Claude Code 裡輸入 `/campaign-report`，就會直接載入這個 Skill。以前的「自訂 slash command」（`.claude/commands/`）已經合併進 Skill，舊的檔案還是能用，但新做的建議都寫成 Skill。
+
+## 把 Claude Code 用到位
+
+Claude Code 本身就是一個成熟的 Agent，用好它也是一種能力展示。除了 Skill 和 MCP，還有三個值得認識的功能。
+
+### CLAUDE.md：每次都會讀的專案說明
+
+放在專案根目錄，Claude Code 每次啟動都會讀進來。適合放「每次都要知道」的事：專案目的、資料夾結構、常用指令、絕對不能做的事。
+
+```markdown title="ai-agent-lab/CLAUDE.md"
+# ai-agent-lab
+
+AI Agent 學習用的練習專案。
+
+## 規則
+- 只使用假資料（data/ 底下由 make_demo_db.py 產生），不放任何真實公司或客戶資料
+- API key 放在 .env，不可以寫進程式碼或 commit
+- 資料庫一律用唯讀連線
+
+## 常用指令
+- 產生資料庫：python make_demo_db.py
+- 跑評估：python evals/run_eval.py
+```
+
+CLAUDE.md 跟 Skill 的差別：CLAUDE.md **每次都載入**，所以要短；Skill **用到才載入**，所以可以詳細。
+
+### Subagent：派一位同事去處理
+
+把子任務交給另一個獨立的 Agent，它有自己的 context，做完只把結論交回來，主對話保持乾淨。例如「去讀這 30 個 SQL 檔，整理出用到哪些表」，中間讀的大量內容不會塞進你的主對話。[第 13 站](../multi-agent/)會用程式實作同樣的概念。
+
+### Hooks：在特定時機自動執行腳本
+
+Hooks 讓你在 Claude Code 的特定事件發生時，自動執行你寫的指令。跟 Skill 不同，**hook 一定會執行**，不靠 AI 自己記得。
+
+```json title=".claude/settings.json"
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          { "type": "command", "command": "python -m py_compile db_tools.py campaign_server.py" }
+        ]
+      }
+    ]
+  }
+}
+```
+
+這個設定讓 Claude Code 每次改完檔案，就自動檢查 Python 語法。常見的事件還有 `PreToolUse`（工具執行前，可以擋下危險的指令）和 `SessionStart`（每次開始時）。完整說明見[官方文件](https://code.claude.com/docs/en/hooks)。
+
+:::tip[該放哪裡？]
+「希望 AI 每次都知道」→ CLAUDE.md；「某類任務才需要的做法」→ Skill；「一定要做、不能靠 AI 記得」→ Hook；「需要新能力」→ MCP 工具。
+:::
+
+## 常見錯誤
+
+- **description 太模糊，Skill 從來沒被觸發。** 用使用者真的會說的話來寫。
+- **什麼都寫進 CLAUDE.md。** 它每次都會載入，太長會浪費 context，也會讓重要規則被淹沒。
+- **把能力寫進 Skill。** Skill 只能教 AI「怎麼做」，不能讓它「做得到」。要查資料庫，還是需要工具。
+- **把「一定要做」的事寫在 Skill 裡。** AI 可能忘記或跳過。一定要執行的檢查，用 hook 或寫進工具裡。
+- **Skill 的步驟跟工具名稱對不上。** Skill 寫「用 query_db 查詢」，實際工具叫 `run_sql`，AI 就會困惑。
+
+## 練習題
+
+**題 1.** 下面每一項，應該放在 CLAUDE.md、Skill、Hook 還是 MCP 工具？
+
+1. 「這個專案只用假資料。」
+2. 「寫活動週報時，先查三張表、用這個格式、注意退款不要重複扣。」
+3. 「每次修改 SQL 檔之後，都要跑一次語法檢查。」
+4. 「能查詢公司的會員資料庫。」
+
+<details>
+<summary>參考解答</summary>
+
+1. **CLAUDE.md**：每次都適用的專案規則。
+2. **Skill**：某類任務才需要的做法和知識。
+3. **Hook**：一定要做，不能靠 AI 記得。
+4. **MCP 工具**：這是一種新能力，不是做法。
+
+</details>
+
+**題 2.** 把 `campaign-report` 的 description 改成「報告用」，然後在 Claude Code 說「幫我看看九月活動划不划算」。Skill 有被觸發嗎？要怎麼改 description？
+
+<details>
+<summary>參考解答</summary>
+
+很可能不會被觸發，因為「報告用」跟「划不划算」沒有關係。改成包含使用者會說的情境，例如：「分析活動成效時使用：活動週報、活動划不划算、ROI 比較、campaign report。需要 campaign-tools MCP。」再問一次，通常就會觸發。
+
+</details>
 
 <Checklist
 	id="agent-s6"
 	items={[
-		'在 <code>ai-agent-lab</code> 裡建立 <code>campaign-report</code> skill（SKILL.md + metrics.md + template.md）',
+		'在 <code>ai-agent-lab/.claude/skills/</code> 裡建立 <code>campaign-report</code> skill（SKILL.md + metrics.md + template.md）',
 		'在 Claude Code 裡（已接上你的 MCP）說「幫我寫三個活動的成效報告」，確認它有照 Skill 步驟做',
 		'故意把 description 寫得很模糊，比較觸發效果，再改回來',
 		'為 <code>ai-agent-lab</code> 寫一份 CLAUDE.md：專案目的、資料夾結構、「只用假資料」的規則',
+		'設定一個 PostToolUse hook，讓 Claude Code 每次改完 Python 檔就自動檢查語法',
 	]}
 />
 
@@ -93,5 +192,8 @@ Claude Code 本身就是一個成熟的 Agent，用好它也是一種能力展�
 	id="agent-s6"
 	questions={[
 		{ q: '你想讓 Agent 知道「參與人數要用 COUNT(DISTINCT user_id)」，應該放在哪裡？', options: ['寫成一個新的 MCP tool', '寫進 Skill（或 CLAUDE.md）的口徑說明裡', '每次對話手動提醒它'], answer: 1, explain: '這是「做事方法與知識」，不是新能力。放進 Skill 可重複使用；如果是整個專案每次都適用的規則，也可以放 CLAUDE.md。' },
+		{ q: '有 50 個 Skill，為什麼不會把 context 塞爆？', options: ['因為 Skill 會被壓縮', '平常只載入每個 Skill 的 description，用到時才載入完整內容', '因為 Skill 存在雲端'], answer: 1, explain: '這叫分層載入（progressive disclosure）。也因此 description 寫得好不好，決定了 Skill 會不會在對的時機被用到。' },
+		{ q: '「每次改完檔案都一定要跑測試」最適合用什麼實現？', options: ['寫進 Skill', 'Hook', '在對話裡提醒'], answer: 1, explain: 'Hook 由程式保證執行，不靠 AI 記得。Skill 和提醒都可能被忽略。' },
+		{ q: 'CLAUDE.md 和 Skill 最主要的差別是？', options: ['CLAUDE.md 每次都載入，Skill 用到才載入', 'CLAUDE.md 只能寫英文', 'Skill 只能給一個人用'], answer: 0, explain: '所以 CLAUDE.md 要短、只放每次都需要的事；某類任務才需要的詳細做法放 Skill。' },
 	]}
 />

@@ -1,0 +1,254 @@
+---
+title: 結構化輸出與錯誤處理
+description: 讓 AI 穩定輸出程式讀得懂的 JSON，並處理 API 會遇到的各種錯誤：限流、斷線、被切斷、拒答。這是把 AI 接進真實流程前一定要會的一站。
+---
+
+import Quiz from '../../../components/Quiz.astro';
+import Checklist from '../../../components/Checklist.astro';
+import Diagram from '../../../components/Diagram.astro';
+
+**第 3 週**，約 5–6 小時。
+
+:::note[本站目標]
+讓 AI 的輸出從「給人看的文字」變成「程式讀得懂的資料」，並讓程式在 API 出錯時不會整個當掉。學完這站，你就能放心地讓程式一次處理幾百筆資料。
+:::
+
+## 為什麼需要結構化輸出？
+
+[第 2 站](../api/)的練習題裡，你可能遇到這種情況：同樣要它回答「活動類型｜目標客群｜主要指標」，有時候它照格式回，有時候多一句「好的，以下是分析：」，有時候換成條列。人看沒問題，程式就讀不下去了。
+
+Agent 和自動化流程裡，AI 的輸出幾乎都要交給下一段程式處理：存進資料庫、算加總、決定下一步。所以輸出格式必須**每次都一樣**。
+
+<Diagram name="agent-structured" caption="同樣一段活動描述，用 JSON schema 規定輸出格式後，程式可以直接取用每個欄位。" />
+
+## 三種做法，可靠程度不同
+
+| 做法 | 怎麼做 | 可靠程度 |
+|---|---|---|
+| 用 prompt 要求 | 在 prompt 寫「只輸出 JSON」 | 大多數時候可以，偶爾會多文字或格式錯 |
+| JSON schema | 用 API 的 `output_config` 指定格式 | API 保證輸出符合 schema |
+| Pydantic 模型 | 用 Python 類別定義欄位，SDK 幫你轉換和讀取 | 同上，而且寫起來最簡單 |
+
+第一種在[第 1 站](../llm-prompt/)試過了。後兩種是 API 的「結構化輸出」（structured outputs）功能，模型在產生文字時就被限制只能寫出符合格式的 JSON，所以不用擔心解析失敗。
+
+### 做法一：用 Pydantic 定義格式（推薦）
+
+Pydantic 是 Python 最常用的資料格式套件，你只要寫一個類別，列出每個欄位和型別。
+
+```bash title="終端機"
+pip install pydantic
+```
+
+```python title="s3_parse.py"
+from typing import Literal
+from pydantic import BaseModel
+from dotenv import load_dotenv
+from anthropic import Anthropic
+
+load_dotenv()
+client = Anthropic()
+MODEL = "claude-sonnet-5-5"
+
+class CampaignInfo(BaseModel):
+    campaign_type: Literal["cashback", "coupon", "lucky_draw", "discount", "other"]
+    target_segment: str          # 目標客群
+    main_kpi: str                # 主要指標
+    has_cost: bool               # 公司是否需要負擔成本
+
+resp = client.messages.parse(
+    model=MODEL,
+    max_tokens=500,
+    system="你是行銷分析師，根據活動描述判斷活動屬性。",
+    messages=[{"role": "user", "content": "八月滿千送百，消費滿 1000 元回饋 100 元購物金"}],
+    output_format=CampaignInfo,      # 告訴 API：輸出必須符合這個格式
+)
+
+info = resp.parsed_output            # 已經是 CampaignInfo 物件，不用自己 json.loads
+print(info.campaign_type, info.main_kpi, info.has_cost)
+```
+
+`Literal[...]` 讓欄位只能是幾個固定值之一，分類任務特別好用：模型不會發明你沒列出的類別。
+
+### 做法二：直接寫 JSON schema
+
+如果不想用 Pydantic，也可以直接把 JSON schema 放進 `output_config`。結果會在文字區塊裡，自己用 `json.loads` 讀取。
+
+```python title="s3_schema.py"
+import json
+# 開頭的 import、client、MODEL 跟 s3_parse.py 一樣
+
+schema = {
+    "type": "object",
+    "properties": {
+        "campaign_type": {"type": "string",
+                          "enum": ["cashback", "coupon", "lucky_draw", "discount", "other"]},
+        "target_segment": {"type": "string"},
+        "main_kpi": {"type": "string"},
+        "has_cost": {"type": "boolean"},
+    },
+    "required": ["campaign_type", "target_segment", "main_kpi", "has_cost"],
+    "additionalProperties": False,      # 規定：不能有其他欄位
+}
+
+resp = client.messages.create(
+    model=MODEL,
+    max_tokens=500,
+    messages=[{"role": "user", "content": "九月新會員首購 85 折"}],
+    output_config={"format": {"type": "json_schema", "schema": schema}},
+)
+
+text = next(b.text for b in resp.content if b.type == "text")
+print(json.loads(text))
+```
+
+schema 有幾個規定：最外層要是 `object`、要寫 `required`，而且 `additionalProperties` 一定要是 `False`。有些 JSON schema 的功能不支援，例如數字的最大最小值，用了會收到 400 錯誤，細節見[官方文件](https://platform.claude.com/docs/en/build-with-claude/structured-outputs)。
+
+### 結構化輸出還是可能「不合格式」的兩種情況
+
+- **`stop_reason` 是 `max_tokens`**：寫到一半被切斷，JSON 不完整。調高 `max_tokens` 再試。
+- **`stop_reason` 是 `refusal`**：模型基於安全理由拒絕回答，這時候輸出不一定符合格式。
+
+所以讀取結果前，先檢查 `stop_reason`。另外，`enum` 的大小寫不保證完全一致，比對時建議先轉成小寫。
+
+## API 會出哪些錯？
+
+程式跑一兩次都沒事，跑一千次就一定會遇到錯誤。常見的有這幾種：
+
+| 錯誤 | 代表什麼 | 怎麼辦 |
+|---|---|---|
+| `AuthenticationError`（401） | API key 錯了或沒讀到 | 修設定，重試沒有用 |
+| `BadRequestError`（400） | 你送的內容格式不對，例如 messages 順序錯、schema 不支援 | 修程式，重試沒有用 |
+| `RateLimitError`（429） | 短時間內送太多請求 | 等一下再試 |
+| `InternalServerError`（500）、過載（529） | 服務端暫時有問題 | 等一下再試 |
+| `APIConnectionError` | 網路斷了或逾時 | 等一下再試 |
+
+分成兩類就好記：**「你的錯」重試沒用，要改程式；「暫時的錯」等一下再試就好。**
+
+好消息是，Python SDK 預設已經會對「暫時的錯」自動重試 2 次，而且每次等久一點。你可以調整次數和逾時時間：
+
+```python
+client = Anthropic(
+    max_retries=4,       # 暫時的錯誤最多重試 4 次（預設 2）
+    timeout=60.0,        # 單次請求最多等 60 秒
+)
+```
+
+重試都失敗之後，錯誤才會丟到你的程式。這時候要決定：整批停下來，還是記下這筆、繼續處理下一筆。
+
+## 批次處理：一筆失敗不要拖垮全部
+
+```python title="s3_batch.py"
+import json
+import anthropic
+# CampaignInfo、client、MODEL 跟 s3_parse.py 一樣
+
+CAMPAIGNS = [
+    "八月滿千送百，消費滿 1000 元回饋 100 元購物金",
+    "九月新會員首購 85 折",
+    "十月抽獎，消費一筆就有一次抽 iPhone 的機會",
+    "週三拿鐵第二杯半價",
+    "沉睡會員回流，寄送 50 元折價券",
+]
+
+ok, failed = [], []
+for text in CAMPAIGNS:
+    try:
+        resp = client.messages.parse(
+            model=MODEL, max_tokens=500,
+            system="你是行銷分析師，根據活動描述判斷活動屬性。",
+            messages=[{"role": "user", "content": text}],
+            output_format=CampaignInfo,
+        )
+        if resp.stop_reason != "end_turn":           # 被切斷或拒答
+            failed.append({"campaign": text, "reason": resp.stop_reason})
+            continue
+        ok.append({"campaign": text, **resp.parsed_output.model_dump()})
+    except anthropic.APIStatusError as e:             # 重試之後還是失敗
+        failed.append({"campaign": text, "reason": f"{e.status_code} {e.request_id}"})
+    except anthropic.APIConnectionError:
+        failed.append({"campaign": text, "reason": "connection"})
+
+with open("campaigns.json", "w", encoding="utf-8") as f:
+    json.dump(ok, f, ensure_ascii=False, indent=2)
+print(f"成功 {len(ok)} 筆，失敗 {len(failed)} 筆：{failed}")
+```
+
+這個「成功的存起來、失敗的記下原因」的模式，在資料工程裡叫做**死信佇列**（dead letter queue）的概念。失敗的那幾筆之後可以單獨重跑，不用整批重來。
+
+:::tip[大量資料可以用 Batch API]
+如果一次要處理幾千筆、而且不急著馬上拿到結果，可以用官方的 [Message Batches API](https://platform.claude.com/docs/en/build-with-claude/batch-processing)：把所有請求一次送出，通常一天內處理完，費用是一般呼叫的一半。
+:::
+
+:::note[實務連結]
+分析師很常遇到「把一大堆文字變成表格」的需求：顧客評論分類、客服紀錄標註、從活動企劃書抽出活動期間和預算。學會結構化輸出，這些工作都能變成一支批次程式，結果直接寫進資料表再用 SQL 分析。
+:::
+
+## 常見錯誤
+
+- **只靠 prompt 要求 JSON，上線後偶爾壞掉。** 正式流程請用結構化輸出功能。
+- **沒檢查 `stop_reason` 就讀結果。** 被切斷的 JSON 一定讀不了。
+- **對 400 錯誤一直重試。** 格式錯了重試一百次也一樣錯，應該修程式。
+- **一筆失敗就整批停下來。** 用 try/except 把失敗的記下來，讓其他筆繼續跑。
+- **欄位用自由文字，結果類別五花八門。** 能列舉的值就用 `Literal` 或 `enum` 限定。
+- **用 `dict` 當欄位型別。** 沒有列出鍵的物件，模型只能回傳空的 `{}`。要嘛定義清楚每個欄位，要嘛改成清單。
+
+## 練習題
+
+**題 1.** 設計一個 Pydantic 模型，用來分析顧客評論。需要：情緒（正面、負面、中性三選一）、類別（價格、服務、品質、其他四選一）、一句話摘要，以及「是否需要客服跟進」。
+
+<details>
+<summary>參考解答</summary>
+
+```python
+class Review(BaseModel):
+    sentiment: Literal["positive", "negative", "neutral"]
+    category: Literal["price", "service", "quality", "other"]
+    summary: str
+    needs_follow_up: bool
+```
+
+英文的類別值比較不會有全形半形、繁簡體的問題；要給人看時再翻成中文。
+
+</details>
+
+**題 2.** 下面這段程式有三個問題，請找出來。
+
+```python
+results = []
+for r in reviews:
+    resp = client.messages.create(
+        model=MODEL, max_tokens=50,
+        messages=[{"role": "user", "content": "只輸出 JSON：" + r}],
+    )
+    results.append(json.loads(resp.content[0].text))
+```
+
+<details>
+<summary>參考解答</summary>
+
+1. 只靠 prompt 要求 JSON，格式不保證，應該用 `output_config` 或 `messages.parse`。
+2. `max_tokens=50` 太小，JSON 很容易被切斷，而且沒有檢查 `stop_reason`。
+3. 沒有 try/except，任何一筆出錯整個迴圈就停了，前面的結果也沒存下來。
+
+</details>
+
+<Checklist
+	id="agent-structured"
+	items={[
+		'跑通 <code>s3_parse.py</code>，印出 <code>parsed_output</code> 的每個欄位',
+		'用 <code>s3_schema.py</code> 改寫同一個任務，比較兩種寫法',
+		'跑 <code>s3_batch.py</code>，確認 <code>campaigns.json</code> 的內容可以直接讀進 pandas 或 DuckDB',
+		'故意把 API key 改錯、把 <code>max_tokens</code> 設成 10，各跑一次，觀察錯誤和 <code>stop_reason</code>',
+		'完成練習題 1，用自己編的 10 則評論跑一次批次分類',
+	]}
+/>
+
+<Quiz
+	id="agent-structured"
+	questions={[
+		{ q: '程式需要每次都讀到格式正確的 JSON，最可靠的做法是？', options: ['在 prompt 裡寫三次「只輸出 JSON」', '用 API 的結構化輸出（output_config 或 messages.parse）指定 schema', '把 temperature 設成 0'], answer: 1, explain: '結構化輸出會在模型產生文字時就限制格式，所以保證符合 schema。只靠 prompt 大多數時候可以，但無法保證。' },
+		{ q: '收到 400 BadRequestError，應該怎麼辦？', options: ['等一下再重試', '檢查並修改送出的內容，重試沒有用', '換一把 API key'], answer: 1, explain: '400 代表請求本身有問題，例如 messages 順序錯或 schema 不支援，要改程式。429、5xx 和斷線才是等一下再試。' },
+		{ q: '批次處理 500 筆資料時，第 37 筆遇到錯誤，比較好的做法是？', options: ['整批停下來，從頭再跑', '把第 37 筆和錯誤原因記下來，繼續處理後面的', '忽略錯誤，也不用記錄'], answer: 1, explain: '成功的保存、失敗的記錄原因，之後只重跑失敗的幾筆。這是資料管線的基本功。' },
+		{ q: '用了結構化輸出，下面哪種情況輸出仍可能不符合格式？', options: ['stop_reason 是 end_turn', 'stop_reason 是 max_tokens（被切斷）', '用 Pydantic 定義格式時'], answer: 1, explain: '被切斷時 JSON 不完整；模型拒答（refusal）時也可能不符合格式。所以讀取前要先檢查 stop_reason。' },
+	]}
+/>

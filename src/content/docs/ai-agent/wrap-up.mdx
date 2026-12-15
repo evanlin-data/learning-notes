@@ -1,7 +1,12 @@
 ---
-title: 總結與資源
-description: 走完 AI Agent 路線之後可以往哪裡走、現階段可以先不碰的東西、推薦資源與名詞小抄。
+title: 總結、名詞速查與面試題
+description: 走完 AI Agent 路線之後可以往哪裡走、現階段可以先不碰的東西、推薦資源、名詞速查表，以及常見的 AI Agent 面試題和回答思路。
 ---
+
+import Quiz from '../../../components/Quiz.astro';
+import Checklist from '../../../components/Checklist.astro';
+
+**第 12 週之後**，複習用，隨時回來查。
 
 ## 這套能力可以帶你去哪裡
 
@@ -27,23 +32,119 @@ description: 走完 AI Agent 路線之後可以往哪裡走、現階段可以先
 |---|---|---|
 | LLM | 大型語言模型，Agent 的大腦 | [1](../llm-prompt/) |
 | Token | 模型讀寫的最小單位，也是計費單位 | [1](../llm-prompt/) |
-| Context window | 模型一次能看到的內容上限，大腦的書桌 | [1](../llm-prompt/)、[7](../rag-memory/) |
+| Context window | 模型一次能看到的內容上限，大腦的書桌 | [1](../llm-prompt/)、[10](../memory-context/) |
 | Hallucination | 幻覺，一本正經地講錯 | [1](../llm-prompt/) |
 | System prompt | 對話前給 AI 的角色與規則設定 | [1](../llm-prompt/)、[2](../api/) |
+| Few-shot | 在 prompt 裡給幾個範例 | [1](../llm-prompt/) |
 | API | 讓程式呼叫 AI 的介面 | [2](../api/) |
-| Tool use / Function calling | AI 決定要呼叫哪個工具、傳什麼參數，由你的程式執行 | [3](../tool-use/) |
-| JSON Schema | 描述工具參數格式的寫法 | [3](../tool-use/) |
-| Agent loop / ReAct | 思考、行動、觀察的循環 | [4](../agent-loop/) |
-| Workflow | 事先寫死步驟的 AI 流程 | [4](../agent-loop/) |
-| MCP | 工具接上 AI 應用的標準協定，USB-C | [5](../mcp/) |
-| Host / Server | MCP 中的 AI 應用端 / 工具提供端 | [5](../mcp/) |
-| Skill | 按需載入的做事方法與知識，SOP 手冊 | [6](../skills/) |
-| Subagent | 被派去處理子任務的 Agent | [6](../skills/) |
-| RAG | 先搜尋相關資料，再讓 AI 根據資料回答 | [7](../rag-memory/) |
-| Embedding | 把文字轉成座標，意思相近就靠得近 | [7](../rag-memory/) |
-| Eval set | 固定題目加正確答案，用來衡量 Agent 表現 | [8](../eval-safety/) |
-| Prompt injection | 藏在資料裡、想劫持 AI 的惡意指令 | [8](../eval-safety/) |
+| Streaming | 一邊產生一邊傳回，讓使用者更快看到第一個字 | [2](../api/) |
+| stop_reason | 模型停下來的原因：end_turn、max_tokens、tool_use… | [2](../api/) |
+| Structured outputs | 保證輸出符合指定 JSON schema 的功能 | [3](../structured-output/) |
+| JSON Schema | 描述資料格式的寫法，用在結構化輸出和工具參數 | [3](../structured-output/)、[4](../tool-use/) |
+| Rate limit（429） | 短時間送太多請求被擋下，等一下再試 | [3](../structured-output/) |
+| Tool use / Function calling | AI 決定要呼叫哪個工具、傳什麼參數，由你的程式執行 | [4](../tool-use/) |
+| Agent loop / ReAct | 思考、行動、觀察的循環 | [5](../agent-loop/) |
+| Trace | Agent 每一步做了什麼的紀錄 | [5](../agent-loop/)、[11](../evals/) |
+| Workflow | 事先寫死步驟的 AI 流程 | [6](../workflows/) |
+| Routing / Chaining / Parallelization | 分流、串接、平行三種 workflow 模式 | [6](../workflows/) |
+| MCP | 工具接上 AI 應用的標準協定，USB-C | [7](../mcp/) |
+| Host / Server | MCP 中的 AI 應用端 / 工具提供端 | [7](../mcp/) |
+| Skill | 按需載入的做事方法與知識，SOP 手冊 | [8](../skills/) |
+| CLAUDE.md | 每次都會讀的專案說明 | [8](../skills/) |
+| Hook | 在特定事件一定會執行的腳本 | [8](../skills/) |
+| RAG | 先搜尋相關資料，再讓 AI 根據資料回答 | [9](../rag/) |
+| Embedding | 把文字轉成座標，意思相近就靠得近 | [9](../rag/) |
+| Chunking | 把長文件切成適合搜尋的小段 | [9](../rag/) |
+| Context engineering | 決定每一輪書桌上該放什麼 | [10](../memory-context/) |
+| Compaction | 把太長的對話歷史壓成摘要 | [10](../memory-context/) |
+| Eval set | 固定題目加正確答案，用來衡量 Agent 表現 | [11](../evals/) |
+| LLM-as-judge | 請另一個 LLM 依標準評分 | [11](../evals/) |
+| Prompt injection | 藏在資料裡、想劫持 AI 的惡意指令 | [12](../safety-cost/) |
+| Human-in-the-loop | 高風險動作執行前，先讓人確認 | [12](../safety-cost/) |
+| Prompt caching | 把重複的 prompt 開頭快取起來，降低成本 | [12](../safety-cost/) |
+| Subagent | 被派去處理子任務、有自己 context 的 Agent | [13](../multi-agent/) |
+| Orchestrator-workers | 主管分派任務、工人執行的模式 | [6](../workflows/)、[13](../multi-agent/) |
+| Agent SDK | 幫你處理迴圈、工具、權限的框架 | [13](../multi-agent/) |
+
+## 面試題與回答思路
+
+下面是 Data & AI 職缺常見的問題。回答時**一定要講取捨和你實際做過的事**，比背定義有說服力得多。
+
+<details>
+<summary>1. 請用一句話解釋什麼是 AI Agent，它跟一般的聊天機器人差在哪？</summary>
+
+Agent 是會自己決定下一步、使用工具、一直做到目標完成的 AI 程式。差別不在模型比較聰明，而在於多了工具和「做一步、看結果、再決定」的迴圈。可以接著舉例：「我做的分析 Agent 會自己看 schema、寫 SQL、看到錯誤再修正。」
+
+</details>
+
+<details>
+<summary>2. 什麼時候不應該用 Agent？</summary>
+
+步驟固定、能畫出流程圖的需求，用 workflow 就好，更便宜、更穩定、更好除錯。例如每週固定格式的報表。Agent 留給路徑事先不知道的問題，例如找出營收下滑的原因。不可逆的動作也不該讓 Agent 自動執行。
+
+</details>
+
+<details>
+<summary>3. 你怎麼知道你的 Agent 答得對？</summary>
+
+用評估集。我準備了 15 題以上的問題，每一題的正解都是我自己寫 SQL 算出來的，包含容易錯的陷阱題和資料裡沒有、應該說不知道的題目。每次修改 prompt 或工具後全部重跑，比較通過率、平均步數和花費。可以舉一個實際的例子：「加上資料顆粒度的說明後，通過率從 11/15 提升到 13/15。」
+
+</details>
+
+<details>
+<summary>4. 怎麼防止 Agent 做出危險的事？</summary>
+
+不只靠 prompt，而是用權限設計讓它做不到：資料庫用唯讀連線、只開放必要的工具、寫入類的動作要人工確認、在工具程式碼裡檢查參數。另外設步數上限、token 預算和帳號的花費上限。也要注意提示注入：會讀外部資料的 Agent 不要給它能把資料送出去的工具。
+
+</details>
+
+<details>
+<summary>5. Tool use、MCP、Skill 有什麼差別？</summary>
+
+Tool use 是 AI 呼叫工具的能力本身；MCP 是把工具標準化包裝的協定，讓同一套工具能接上不同的 AI 應用；Skill 是按需載入的做事方法和知識，不提供新能力，而是教 AI 怎麼做。比喻：工具是權限，Skill 是 SOP。
+
+</details>
+
+<details>
+<summary>6. RAG 是什麼？什麼時候用？</summary>
+
+先搜尋出相關的文件段落，再讓 AI 根據這些段落回答。適合文件很多、放不進 context 的情況。資料少就直接放進 prompt；結構化的數字資料用 SQL 查，不要用 RAG。RAG 答錯時，要先分清楚是「沒搜到」還是「搜到了但答錯」。
+
+</details>
+
+<details>
+<summary>7. 對話越來越長，Agent 變慢變貴，你會怎麼處理？</summary>
+
+先看 trace 找出 context 是被什麼塞滿的。通常是工具輸出太大，就限制列數或先彙總；對話歷史太長就定期摘要；子任務要讀大量資料就交給 subagent，只把結論帶回來。重複的 system prompt 和工具說明可以用 prompt caching 降低成本。
+
+</details>
+
+<details>
+<summary>8. 介紹一下你的專案，遇到最難的問題是什麼？</summary>
+
+用 2 分鐘講完：它解決什麼問題 → 架構（MCP server、Skill、評估集）→ 一個具體的困難和你怎麼解決 → 結果（評估通過率、每次花費）。困難的例子可以是：「Agent 一開始常常算錯參與人數，看 trace 發現它用 COUNT(*)，我把口徑寫進 Skill 並做成專用工具，這題就再也沒錯過。」
+
+</details>
+
+<Checklist
+	id="agent-wrap"
+	items={[
+		'不看答案，用自己的話回答上面 8 題面試題，錄音或寫下來',
+		'從名詞速查表挑 5 個你最不熟的，回到對應的站複習',
+		'寫一篇學習心得（可以放在這個網站），整理你這 12 週學到最重要的三件事',
+	]}
+/>
+
+<Quiz
+	id="agent-wrap"
+	questions={[
+		{ q: '想讓同一套資料庫工具，同時給 Claude Code 和 Claude Desktop 使用，應該？', options: ['做成 MCP server', '寫成 Skill', '寫進 CLAUDE.md'], answer: 0, explain: 'MCP 是工具的標準接頭。Skill 和 CLAUDE.md 是知識和規則，不提供新能力。' },
+		{ q: 'Agent 的回答裡出現了資料庫沒有的數字，最可能的原因和對策是？', options: ['模型太小，換大模型就好', '它自己估算了數字。要求「所有數字必須來自工具結果」，並用評估集檢查', '資料庫壞了'], answer: 1, explain: 'LLM 會一本正經地講錯。用規則限制、用工具計算、用評估集檢查，是三道防線。' },
+		{ q: '下面哪一項最不需要人工確認？', options: ['查詢上個月的營收', '寄出活動通知給 10 萬名會員', '修改活動的折扣設定'], answer: 0, explain: '唯讀查詢不會改變任何東西。寄信和改設定都會影響外部世界，而且難以復原。' },
+		{ q: '評估集通過率很高，實際使用卻常出錯，最可能的原因是？', options: ['評估集的題目跟真實的問題不像', '模型在評估時比較認真', '評估程式寫錯了一定會報錯'], answer: 0, explain: '把真實使用者的問題，尤其是答錯的那些，持續加進評估集。' },
+	]}
+/>
 
 ---
 
-程式範例以 Anthropic Python SDK 與 MCP Python SDK 撰寫。AI 工具更新很快，型號名稱與安裝指令如遇問題，以官方文件為準。
+程式範例以 Anthropic Python SDK、MCP Python SDK 2.x 與 Claude Agent SDK 撰寫。AI 工具更新很快，型號名稱與安裝指令如遇問題，以[官方文件](https://platform.claude.com/docs)為準。

@@ -1,21 +1,21 @@
 ---
 title: MCP：AI 世界的 USB-C
-description: 理解 MCP 解決什麼問題，並把資料庫工具包裝成 MCP server，接上 Claude Code 或 Claude Desktop。
+description: 理解 MCP 解決什麼問題，把資料庫工具包裝成 MCP server（Python SDK 2.x），接上 Claude Code 或 Claude Desktop，並認識本機與遠端 server 的差別和安全注意事項。
 ---
 
 import Quiz from '../../../components/Quiz.astro';
 import Checklist from '../../../components/Checklist.astro';
 import Diagram from '../../../components/Diagram.astro';
 
-**第 5 週**，約 6–7 小時。
+**第 7 週**，約 6–7 小時。
 
 :::note[本站目標]
-理解 MCP 解決什麼問題，並把[第 4 站](../agent-loop/)的資料庫工具包裝成一個 MCP server，讓 Claude Desktop、Claude Code 等任何支援 MCP 的 AI 應用都能直接使用。
+理解 MCP 解決什麼問題，並把[第 5 站](../agent-loop/)的資料庫工具包裝成一個 MCP server，讓 Claude Desktop、Claude Code 等任何支援 MCP 的 AI 應用都能直接使用。
 :::
 
 ## MCP 要解決的問題
 
-在第 3、4 站，你的工具只能給你自己寫的 `s4_agent.py` 用。如果想讓 Claude Desktop 也能用、Claude Code 也能用、同事的 AI 工具也能用，就得每個都重新接一次。
+在第 4、5 站，你的工具只能給你自己寫的 `s5_agent.py` 用。如果想讓 Claude Desktop 也能用、Claude Code 也能用、同事的 AI 工具也能用，就得每個都重新接一次。
 
 :::tip[比喻]
 以前每支手機的充電孔都不一樣，每個充電器只能配一種手機。USB-C 出現後，只要大家都做成 USB-C，任何充電器都能插任何手機。MCP（Model Context Protocol）就是 AI 工具的 USB-C：工具只要做成 MCP 格式一次，所有支援 MCP 的 AI 應用都能插上去用。
@@ -29,9 +29,13 @@ import Diagram from '../../../components/Diagram.astro';
 
 一個 MCP server 可以提供三種東西：
 
-- **Tools（工具）**：AI 可以呼叫的動作，例如 `run_sql`。最常用。
-- **Resources（資源）**：可以被讀取的資料，例如一份指標口徑文件。
-- **Prompts（範本）**：預先寫好的提示範本，例如「活動週報範本」。
+| 種類 | 是什麼 | 誰決定使用 | 例子 |
+|---|---|---|---|
+| **Tools（工具）** | AI 可以呼叫的動作 | AI 自己決定 | `run_sql` |
+| **Resources（資源）** | 可以被讀取的資料 | 通常由使用者或應用程式選擇 | 一份指標口徑文件 |
+| **Prompts（範本）** | 預先寫好的提示範本 | 使用者主動選用 | 「活動週報」範本 |
+
+Tools 最常用，大部分 server 只提供工具也完全沒問題。
 
 :::note[實務連結]
 很多團隊已經在用 MCP：例如讓 Claude Code 連上資料倉儲、Jira、Slack，很多都是透過 MCP server。這一站之後，你會從「使用 MCP 的人」變成「能寫 MCP 的人」。
@@ -39,17 +43,17 @@ import Diagram from '../../../components/Diagram.astro';
 
 ## 寫一個 MCP Server（比你想像的簡單）
 
-官方 Python SDK 裡的 FastMCP 讓你只要在函式上加一行裝飾器，就變成一個 MCP 工具。函式的 docstring 會自動成為工具的 description，參數型別會自動成為 input_schema。
+官方的 MCP Python SDK 讓你只要在函式上加一行裝飾器，就變成一個 MCP 工具。函式的 docstring 會自動成為工具的 description，參數的型別標註會自動成為 input_schema。
 
 ```bash title="終端機"
 pip install "mcp[cli]"
 ```
 
 ```python title="campaign_server.py"
-from mcp.server.fastmcp import FastMCP
-import db_tools                                  # 直接重用第 4 站的函式
+from mcp.server import MCPServer
+import db_tools                                  # 直接重用第 5 站的函式
 
-mcp = FastMCP("campaign-tools")
+mcp = MCPServer("campaign-tools")
 
 @mcp.tool()
 def get_schema() -> dict:
@@ -66,11 +70,21 @@ def metric_definitions() -> str:
     """活動指標口徑定義"""
     return "淨營收 = 營收 - 退款\nROI = (淨營收 - 活動成本) / 活動成本"
 
+@mcp.prompt()
+def weekly_report(campaign_id: str) -> str:
+    """產生活動週報的提示範本"""
+    return (f"請查詢 {campaign_id} 的營收、退款、活動成本與參與人數，"
+            "依口徑計算淨營收與 ROI，寫成三點摘要。")
+
 if __name__ == "__main__":
-    mcp.run()                                       # 預設用 stdio，在本機跑
+    mcp.run()                                    # 預設用 stdio，在本機跑
 ```
 
-對照第 4 站：同樣兩個函式，你不用再手寫 `tools = [...]` 那一大段說明書，也不用寫迴圈——迴圈由 Host（例如 Claude Desktop）負責。
+對照第 5 站：同樣兩個函式，你不用再手寫 `tools = [...]` 那一大段說明書，也不用寫迴圈。迴圈由 Host（例如 Claude Desktop）負責。
+
+:::caution[舊教學的寫法]
+MCP Python SDK 在 2026 年推出 2.x 版，原本的 `from mcp.server.fastmcp import FastMCP` 改成了 `from mcp.server import MCPServer`。網路上很多教學還是舊寫法，照抄會出現 `ModuleNotFoundError`。如果你一定要用舊寫法，安裝時指定 `pip install "mcp[cli]>=1.28,<2"`。
+:::
 
 ## 三種方式測試它
 
@@ -80,7 +94,7 @@ if __name__ == "__main__":
 mcp dev campaign_server.py
 ```
 
-瀏覽器會打開一個測試介面，你可以直接點選工具、填參數、看回傳結果，不用經過 AI。
+瀏覽器會打開一個測試介面，你可以直接點選工具、填參數、看回傳結果，不用經過 AI。**先在這裡確定工具本身是對的，再接上 AI。** 不然 AI 答錯時，你分不清是工具的問題還是 AI 的問題。
 
 ### 方式二：接上 Claude Code
 
@@ -89,7 +103,7 @@ mcp dev campaign_server.py
 claude mcp add campaign-tools -- /完整路徑/ai-agent-lab/.venv/bin/python /完整路徑/ai-agent-lab/campaign_server.py
 ```
 
-之後在 Claude Code 裡問「三個活動哪個 ROI 最高？」，它就會呼叫你的工具。
+之後在 Claude Code 裡問「三個活動哪個 ROI 最高？」，它就會呼叫你的工具。用 `claude mcp list` 可以看到目前接了哪些 server。
 
 ### 方式三：接上 Claude Desktop
 
@@ -108,23 +122,99 @@ claude mcp add campaign-tools -- /完整路徑/ai-agent-lab/.venv/bin/python /�
 
 重新啟動 Claude Desktop，就能在對話裡看到你的工具。
 
+## 本機 server 和遠端 server
+
+上面的寫法叫 **stdio**：Host 在你的電腦上直接啟動 server 程式，透過標準輸入輸出溝通。只有你自己用、資料也在你電腦上時，這是最簡單的方式。
+
+如果想讓整個團隊共用同一個 server，可以改用 **Streamable HTTP**，把 server 跑在一台機器上，大家透過網址連線：
+
+```python
+if __name__ == "__main__":
+    mcp.run(transport="streamable-http", host="127.0.0.1", port=8000)
+```
+
+|  | stdio（本機） | Streamable HTTP（遠端） |
+|---|---|---|
+| 誰啟動 server | Host 自動啟動 | 你自己先啟動，或部署在伺服器上 |
+| 誰能用 | 只有這台電腦 | 能連到網址的人 |
+| 要注意 | 路徑要寫絕對路徑 | 一定要加上身分驗證，不然任何人都能查你的資料 |
+
+練習階段用 stdio 就好。真的要部署給團隊用時，請參考[官方文件](https://modelcontextprotocol.io)的驗證設定。
+
+## 用別人寫好的 server
+
+MCP 最大的好處是生態系：GitHub、Google Drive、Slack、各種資料庫都已經有人寫好 server。[官方網站](https://modelcontextprotocol.io)有一份 server 清單。
+
 :::caution
-MCP server 會在你的電腦上執行程式、存取你的資料。只安裝你信任來源的 server，並且像這裡一樣，盡量只給「最小必要權限」（唯讀、限定資料夾）。
+MCP server 會在你的電腦上執行程式、存取你的資料。只安裝你信任來源的 server，並且像這裡一樣，盡量只給「最小必要權限」（唯讀、限定資料夾）。安裝前花五分鐘看一下它的程式碼或說明，確認它會存取哪些東西。
 :::
+
+## 常見錯誤
+
+- **在 stdio server 裡用 `print()` 除錯。** stdio 模式下，標準輸出是 server 和 Host 溝通的管道，多印一行字就會讓通訊壞掉。除錯訊息請寫到檔案，或印到 `sys.stderr`。
+- **設定檔寫相對路徑。** Host 啟動 server 時的工作目錄不是你的專案資料夾，要寫絕對路徑。Python 也要指到虛擬環境裡的那一個。
+- **改了程式沒重新啟動。** Claude Desktop 要整個重開，server 才會載入新的程式。
+- **照抄舊版教學的 `FastMCP` 寫法。** 見上面的說明。
+- **docstring 寫太隨便。** docstring 就是工具說明，[第 4 站](../tool-use/)的五個原則一樣適用。
+- **一個 server 塞幾十個工具。** 工具越多，AI 越難挑對。按用途拆成幾個 server，需要時才接上。
+
+## 練習題
+
+**題 1.** 新增一個工具 `campaign_summary(campaign_id)`，一次回傳該活動的營收、退款、淨營收、活動成本、ROI 和參與人數。為什麼要多做這個工具，而不是讓 AI 每次用 `run_sql` 自己算？
+
+<details>
+<summary>參考解答</summary>
+
+```python
+@mcp.tool()
+def campaign_summary(campaign_id: str) -> dict:
+    """查詢單一活動的完整成效：營收、退款、淨營收、活動成本、ROI、參與人數（美元）。
+    使用者問到某個活動「成效如何」時優先使用這個工具。"""
+    r = db_tools.run_sql(f"""
+        SELECT ROUND(SUM(revenue_usd), 2), ROUND(SUM(refund_usd), 2),
+               ROUND(SUM(promo_cost_usd), 2), COUNT(DISTINCT user_id)
+        FROM daily_metrics WHERE campaign_id = '{campaign_id.replace("'", "")}'""")
+    if "error" in r or r["rows"][0][0] is None:
+        return {"error": f"找不到活動 {campaign_id}"}
+    rev, refund, cost, users = r["rows"][0]
+    net = rev - refund
+    return {"revenue": rev, "refund": refund, "net_revenue": round(net, 2),
+            "cost": cost, "roi": round((net - cost) / cost, 4) if cost else None,
+            "users": users}
+```
+
+口徑寫死在工具裡，每次算法都一樣，不會有時候忘了扣退款、有時候用 `COUNT(*)` 算人數。最常被問的問題做成專用工具，AI 回答更快、更準；`run_sql` 留給沒預料到的問題。
+
+</details>
+
+**題 2.** 你的 server 在 Inspector 裡一切正常，接上 Claude Desktop 之後卻看不到工具。列出三個你會檢查的地方。
+
+<details>
+<summary>參考解答</summary>
+
+1. 設定檔裡的 `command` 和 `args` 是不是絕對路徑，Python 是不是虛擬環境裡的那一個。
+2. 改完設定檔後，Claude Desktop 有沒有完全關掉再重開。
+3. server 程式裡有沒有 `print()` 到標準輸出，把通訊弄壞了。可以看 Claude Desktop 的 MCP log 找錯誤訊息。
+
+</details>
 
 <Checklist
 	id="agent-s5"
 	items={[
 		'用 <code>mcp dev</code> 打開 Inspector，手動呼叫 <code>get_schema</code> 和 <code>run_sql</code>',
 		'把 server 接上 Claude Code 或 Claude Desktop，用自然語言問一題，確認它真的呼叫了你的工具',
-		'新增一個工具 <code>campaign_summary(campaign_id)</code>，一次回傳該活動的營收、退款、淨營收、活動成本、ROI、參與人數',
-		'（選做）到 <a href="https://modelcontextprotocol.io">modelcontextprotocol.io</a> 看官方 server 清單，裝一個 filesystem server 體驗別人寫的 MCP',
+		'完成練習題 1，新增 <code>campaign_summary</code> 工具，並在 Inspector 測試',
+		'在 Claude Desktop 或 Claude Code 裡試用 <code>weekly_report</code> 這個 prompt 範本',
+		'到 <a href="https://modelcontextprotocol.io">modelcontextprotocol.io</a> 看官方 server 清單，裝一個 filesystem server 體驗別人寫的 MCP',
 	]}
 />
 
 <Quiz
 	id="agent-s5"
 	questions={[
-		{ q: '第 3 站的 tool use 和這站的 MCP，關係是什麼？', options: ['MCP 是把工具「標準化包裝」的方式，讓同一套工具能被很多 AI 應用重複使用；底層 AI 還是透過 tool use 呼叫它', 'MCP 取代了 tool use，有了 MCP 就不需要 tool use', '兩者完全無關'], answer: 0, explain: 'Tool use 是「AI 呼叫工具」這個能力本身；MCP 是「工具該怎麼包裝、怎麼接上」的標準。Host 拿到 MCP 工具清單後，交給模型的仍然是 tool use 的格式。' },
+		{ q: '第 4 站的 tool use 和這站的 MCP，關係是什麼？', options: ['MCP 是把工具「標準化包裝」的方式，讓同一套工具能被很多 AI 應用重複使用；底層 AI 還是透過 tool use 呼叫它', 'MCP 取代了 tool use，有了 MCP 就不需要 tool use', '兩者完全無關'], answer: 0, explain: 'Tool use 是「AI 呼叫工具」這個能力本身；MCP 是「工具該怎麼包裝、怎麼接上」的標準。Host 拿到 MCP 工具清單後，交給模型的仍然是 tool use 的格式。' },
+		{ q: '用 MCP Python SDK 寫工具時，工具的 description 從哪裡來？', options: ['函式的 docstring', '函式的名稱', '要另外寫一個 JSON 檔'], answer: 0, explain: 'docstring 會自動變成 description，參數型別會變成 input_schema。所以 docstring 要像工具說明書一樣認真寫。' },
+		{ q: 'stdio 模式的 server 在 Inspector 正常，接上 Host 後卻一直斷線。最可能的原因是？', options: ['模型太小', '程式裡用 print() 印了除錯訊息到標準輸出', '工具太少'], answer: 1, explain: 'stdio 模式用標準輸入輸出溝通，多印的文字會破壞通訊格式。除錯訊息請寫到 stderr 或檔案。' },
+		{ q: '想讓整個團隊共用同一個 MCP server，最重要的是？', options: ['改用 Streamable HTTP，並且一定要加上身分驗證', '每個人都複製一份資料庫', '把 API key 寫在程式碼裡分享出去'], answer: 0, explain: '遠端 server 能被網路上的人連到，沒有驗證就等於把資料公開。' },
 	]}
 />

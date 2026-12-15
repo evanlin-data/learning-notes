@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 300" role="img" aria-label="短期記憶在書桌上，長期記憶在抽屜裡"><defs><marker id="memk" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10z" fill="#18202C"/></marker><marker id="memt" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10z" fill="#0E8A8C"/></marker><marker id="memi" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10z" fill="#3F4FC0"/></marker><marker id="memg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10z" fill="#C98A12"/></marker><marker id="memr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10z" fill="#B8325A"/></marker><marker id="memp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10z" fill="#6B4FA0"/></marker></defs>
+<rect x="200" y="14" width="510" height="150" rx="12" fill="#fff" stroke="#18202C" stroke-width="1.5"/>
+<text x="214" y="38" font-size="14" fill="#18202C" text-anchor="start" font-weight="700">書桌：context window（短期記憶）</text>
+<rect x="214" y="52" width="110" height="46" rx="10" fill="#3F4FC0"/><text x="269.0" y="79.375" text-anchor="middle" fill="#fff" font-size="12.5" font-weight="700">System 指令</text>
+<rect x="330" y="52" width="100" height="46" rx="10" fill="#0E8A8C"/><text x="380.0" y="79.375" text-anchor="middle" fill="#fff" font-size="12.5" font-weight="700">工具說明</text>
+<rect x="436" y="52" width="110" height="46" rx="10" fill="#C98A12"/><text x="491.0" y="71.375" text-anchor="middle" fill="#fff" font-size="12.5" font-weight="700">摘要便條</text><text x="491.0" y="89.375" text-anchor="middle" fill="#fff" font-size="11.5">舊對話壓縮</text>
+<rect x="552" y="52" width="146" height="46" rx="10" fill="#7E8AA0"/><text x="625.0" y="79.375" text-anchor="middle" fill="#fff" font-size="12.5" font-weight="700">最近幾輪對話</text>
+<text x="214" y="124" font-size="12" fill="#586374" text-anchor="start">每一輪都整張重送給模型：放越多越貴、越慢，重點也越容易被淹沒</text>
+<text x="214" y="146" font-size="12" fill="#B8325A" text-anchor="start">→ 只放這一輪真正需要的東西</text>
+<rect x="10" y="40" width="150" height="70" rx="10" fill="#EEF0F4" stroke="#B9C0CB" stroke-width="1.5"/><text x="85.0" y="71.55" text-anchor="middle" fill="#586374" font-size="13" font-weight="700">很長的舊對話</text><text x="85.0" y="89.55" text-anchor="middle" fill="#586374" font-size="11.5">工具結果、嘗試過程…</text>
+<line x1="162" y1="75" x2="198" y2="75" stroke="#C98A12" stroke-width="2" marker-end="url(#memg)"/>
+<text x="14" y="134" font-size="12.5" fill="#C98A12" text-anchor="start">太長時摘要成一張</text>
+<text x="14" y="152" font-size="12.5" fill="#C98A12" text-anchor="start">「摘要便條」放上書桌</text>
+<text x="14" y="170" font-size="12" fill="#C98A12" text-anchor="start">（compaction）</text>
+<rect x="200" y="210" width="510" height="76" rx="12" fill="#F3EEE2" stroke="#C98A12" stroke-width="1.5"/>
+<text x="214" y="236" font-size="14" fill="#18202C" text-anchor="start" font-weight="700">抽屜：外部檔案（長期記憶）</text>
+<text x="214" y="260" font-size="12.5" fill="#586374" text-anchor="start">agent_notes.md、CLAUDE.md：使用者偏好、確認過的口徑、踩過的坑</text>
+<path d="M360 166 L360 206" fill="none" stroke="#18202C" stroke-width="2" marker-end="url(#memk)"/>
+<text x="368" y="194" font-size="12" fill="#18202C" text-anchor="start">save_note 寫入</text>
+<path d="M560 208 L560 168" fill="none" stroke="#18202C" stroke-width="2" marker-end="url(#memk)"/>
+<text x="568" y="194" font-size="12" fill="#18202C" text-anchor="start">啟動時讀回來</text>
+</svg>
