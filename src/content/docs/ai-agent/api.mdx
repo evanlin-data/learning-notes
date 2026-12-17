@@ -358,7 +358,14 @@ python s2_thinking.py
 
 Claude 也能讀圖片和 PDF。分析師很常用到：讀一張別人貼的圖表截圖、讀一份 PDF 格式的活動企劃書。
 
-先[下載範例圖 sales_chart.png](/learning-notes/data/ai-agent/sales_chart.png)（九月每日營收，裡面藏了兩個異常點），放進 `ai-agent-lab` 資料夾，和程式放在一起。
+先準備範例圖 `sales_chart.png`（九月每日營收，裡面藏了兩個異常點），放進 `ai-agent-lab` 資料夾，和程式放在一起。兩種方法選一種：
+
+- 點這裡下載：<a href="/learning-notes/data/ai-agent/sales_chart.png" download="sales_chart.png">sales_chart.png</a>，再從「下載」資料夾拖進 `ai-agent-lab`。如果瀏覽器只是打開圖片，在圖片上按右鍵選「圖片另存為」。
+- 或在 `ai-agent-lab` 的終端機直接下載：
+
+```bash
+curl -o sales_chart.png https://evanlin-data.github.io/learning-notes/data/ai-agent/sales_chart.png
+```
 
 ```python title="s2_vision.py"
 import base64
