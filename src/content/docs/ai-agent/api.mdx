@@ -21,11 +21,43 @@ import Diagram from '../../../components/Diagram.astro';
 
 <Diagram name="agent-api" />
 
-## 設定環境（一次就好）
+## 開始前的準備：儲值和拿到 API key
 
-1. 到 [Claude 開發者後台](https://platform.claude.com)註冊、儲值少量額度、建立 API key。**建議設定每月花費上限**，練習階段通常花不了多少。
-2. 在 `ai-agent-lab` 建立虛擬環境並安裝套件。
-3. 把 API key 放進 `.env` 檔，並且**一定**把 `.env` 加進 `.gitignore`。
+用程式呼叫 Claude 需要兩樣東西：**帳戶裡有額度**、**一把 API key**。兩個都在 [Claude Console](https://platform.claude.com)（Claude 的開發者後台）設定。後台介面偶爾會改版，如果按鈕名稱和這裡不完全一樣，找意思相近的就好。
+
+### 步驟 1：儲值
+
+1. 登入 Claude Console，首頁的 **Organization credits** 卡片按 **Add funds**。
+2. 儲值金額選最低的 **5 美元**就夠了。這條路線的練習呼叫量很小，5 美元通常可以用很久。
+3. 卡片下方的 **Turn on auto reload**（自動儲值）先**不要開**，額度用完就停，不會意外被扣款。
+4. 到 **Spending & usage** 設定每月花費上限，多一層保險。
+
+:::note[為什麼先儲值再建 key？]
+沒有額度時，key 一樣建得出來，但呼叫會失敗，錯誤訊息會說額度不足（credit balance is too low）。新手很容易以為是 key 打錯，所以先把額度準備好。
+:::
+
+### 步驟 2：建立 API key
+
+1. 首頁右上角按 **Get API key**，會問你「程式在哪裡執行」，有四個選項。
+2. 選右下角的 **Somewhere else**（使用 API key）。這份教學的程式都是從 `.env` 讀 key，這種做法在自己電腦、雲端、任何工具都通用。
+3. 填寫設定：
+   - **Name**：寫用途加裝置，例如 `learning-notes-macbook`。以後有好幾把 key 時才分得出來，萬一外洩也知道要停用哪一把。
+   - **Expires**：建議 **30 或 90 天**。練習用不要選永不過期，到期再建一把新的就好，也比較安全。
+   - **Linked account**：維持預設的自己即可。
+4. 按 **Create key**。
+
+:::caution[key 只會顯示一次]
+建立後畫面會顯示一串 `sk-ant-` 開頭的 key，**關掉視窗就再也看不到了**。請立刻複製，貼進下一步的 `.env`。忘了複製也沒關係，回 **Keys** 頁把那把停用、重新建一把就好。
+:::
+
+:::tip[其他三個選項是什麼？]
+**Your own machine** 是用 Anthropic 的命令列工具登入、不需要 key；**Cloud or Kubernetes** 和 **CI pipeline** 是給正式部署用的。剛入門用 API key 最單純，之後到第 15 站上線時再回頭看也不遲。
+:::
+
+## 設定 Python 環境（一次就好）
+
+1. 在 `ai-agent-lab` 建立虛擬環境並安裝套件。
+2. 把剛剛複製的 API key 放進 `.env` 檔，並且**一定**把 `.env` 加進 `.gitignore`。
 
 ```bash title="終端機"
 cd ai-agent-lab
@@ -202,6 +234,7 @@ PDF 的寫法幾乎一樣，把 `image` 換成 `document`、`media_type` 換成 
 ## 常見錯誤
 
 - **`AuthenticationError`**：API key 沒讀到。檢查 `.env` 檔名、內容有沒有多空白、程式有沒有先呼叫 `load_dotenv()`。
+- **錯誤訊息出現 `credit balance is too low`**：帳戶沒有額度。回 Claude Console 儲值，儲值後通常馬上就能用。
 - **`content[0].text` 報錯**：之後回應裡可能有工具呼叫或其他類型的區塊，第一塊不一定是文字。保險的寫法是把所有 `type == "text"` 的區塊接起來。
 - **答案被切斷**：`stop_reason` 是 `max_tokens`，把 `max_tokens` 調高。
 - **對話越聊越慢、越貴**：因為每次都送整段歷史，這是正常的，第 12 站會教你怎麼整理。
