@@ -74,6 +74,30 @@ echo '.venv/' >> .gitignore
 API key 就像信用卡密碼。不小心 push 到 GitHub 上，幾分鐘內就可能被盜用。學 Git 時練過的 `.gitignore` 在這裡派上用場：commit 前用 `git status` 確認 `.env` 沒有出現在清單裡。
 :::
 
+## 怎麼跑這一站的程式
+
+這一站每段程式碼上方都有一個檔名，例如 `s2_hello.py`。每一段都是**完整的檔案**，照下面的流程做就能跑：
+
+1. 用 VS Code 打開 `ai-agent-lab` 資料夾（File → Open Folder）。
+2. 開一個終端機（Terminal → New Terminal），先啟動虛擬環境：`source .venv/bin/activate`。成功的話，提示字元前面會出現 `(.venv)`。每次重新打開終端機都要做一次。
+3. 在左側檔案列表新增一個檔案，檔名照程式碼上方寫的取，把整段程式碼貼進去，存檔（Mac 按 <kbd>Cmd</kbd>+<kbd>S</kbd>）。
+4. 回到終端機，輸入 `python 檔名.py` 執行，例如 `python s2_hello.py`。
+
+每段程式後面都有一個「動手跑」框，寫著要輸入什麼、應該會看到什麼。走完這一站，`ai-agent-lab` 裡會有這些檔案：
+
+```text
+ai-agent-lab/
+├── .venv/              虛擬環境（不進 Git）
+├── .env                API key（不進 Git）
+├── .gitignore
+├── s2_hello.py         第一支程式
+├── s2_chat.py          會記得上一句的聊天
+├── s2_stream.py        串流和一般呼叫的比較
+├── s2_thinking.py      看模型的思考過程
+├── s2_vision.py        讓 AI 讀圖表
+└── sales_chart.png     範例圖表（從本頁下載）
+```
+
 ## 第一支程式：Hello Claude
 
 ```python title="s2_hello.py"
@@ -84,19 +108,43 @@ load_dotenv()                       # 從 .env 讀入 ANTHROPIC_API_KEY
 client = Anthropic()                # 自動讀取環境變數裡的 key
 MODEL = "claude-sonnet-5-5"         # 型號會更新，請到官方文件確認最新名稱
 
+
+def get_text(resp):
+    """回應裡可能有好幾塊內容，只把文字的部分接起來。"""
+    return "".join(b.text for b in resp.content if b.type == "text")
+
+
 resp = client.messages.create(
     model=MODEL,
-    max_tokens=500,                 # 回答最多多長
+    max_tokens=2000,                     # 回應最多多長（思考也算在內）
+    output_config={"effort": "low"},     # 簡單問題，不用想太久
     system="你是電商平台的數據分析助理，用繁體中文回答。",
     messages=[
         {"role": "user", "content": "用三句話解釋什麼是 cashback 活動"}
     ],
 )
 
-print(resp.content[0].text)         # 回答內容
-print(resp.stop_reason)             # end_turn = 正常講完
-print(resp.usage)                   # input_tokens / output_tokens，用來算成本
+print(get_text(resp))                    # 回答內容
+print("---")
+print("每一塊的類型：", [b.type for b in resp.content])
+print("停止原因：", resp.stop_reason)     # end_turn = 正常講完
+print("用量：", resp.usage.input_tokens, "in /", resp.usage.output_tokens, "out")
 ```
+
+:::tip[動手跑]
+```bash
+python s2_hello.py
+```
+你會看到三句關於 cashback 的說明，接著是：
+
+```text
+---
+每一塊的類型： ['text']
+停止原因： end_turn
+用量： 38 in / 112 out
+```
+數字每次會有一點不同。「每一塊的類型」也可能出現 `['thinking', 'text']`，下一節解釋為什麼。
+:::
 
 ## 看懂一次回應
 
@@ -104,12 +152,26 @@ print(resp.usage)                   # input_tokens / output_tokens，用來算�
 
 | 欄位 | 是什麼 | 什麼時候會用到 |
 |---|---|---|
-| `content` | 一個清單，裡面是一塊一塊的內容（文字、工具呼叫…） | 取出回答。之後有工具時，一次回應可能有好幾塊 |
+| `content` | 一個清單，裡面是一塊一塊的內容（思考、文字、工具呼叫…） | 取出回答。用 `get_text()` 只拿文字 |
 | `stop_reason` | 為什麼停下來 | 判斷要不要繼續處理，Agent 迴圈就靠它 |
 | `usage` | 這次用了多少 input / output token | 算成本、找出太貴的請求 |
 | `id` | 這次回應的編號 | 出問題時回報給官方或寫進 log |
 
-`stop_reason` 有幾種值，現在先記住三個：
+### 為什麼要用 `get_text()`，不直接拿第一塊？
+
+現在的 Claude 模型**預設會先想再答**。遇到它覺得需要想一下的問題，`content` 會變成兩塊：第一塊是 `thinking`（思考），第二塊才是 `text`（回答）。所以網路上常見的 `resp.content[0].text`，問簡單問題時正常，問難一點的問題就會報錯 `'ThinkingBlock' object has no attribute 'text'`。
+
+`get_text()` 只挑 `type == "text"` 的區塊接起來，不管前面有沒有思考區塊都不會出錯。之後學工具呼叫時，回應裡還會出現 `tool_use` 區塊，這個習慣會一直用到。
+
+### `effort`：要想多深
+
+`output_config={"effort": "low"}` 告訴模型「這題簡單，不用想太久」。可以選 `low`、`medium`、`high`（預設）等等。思考用掉的 token 也算在 `max_tokens` 裡，而且照輸出價格計費。
+
+- 聊天、翻譯、簡單分類：用 `low`，又快又省。
+- 需要推理的分析題：用預設，或在 [s2_thinking.py](#讓模型想清楚再答thinking) 那節看怎麼調高。
+- `max_tokens` 不要設太小。設 500 的話，模型可能想了 480 個 token，回答只剩 20 個，看起來像被切斷。這一站統一用 2000 以上。
+
+### `stop_reason` 先記住三個
 
 - `end_turn`：正常講完。
 - `max_tokens`：寫到上限被切斷了，答案可能不完整。看到它就要調高 `max_tokens`。
@@ -120,114 +182,222 @@ print(resp.usage)                   # input_tokens / output_tokens，用來算�
 每次呼叫 API，模型都是「全新的」，它不記得上一次聊了什麼。聊天介面之所以看起來有記憶，是因為程式每次都把**整段對話歷史**重新送一次。
 
 ```python title="s2_chat.py"
-# 開頭的 import、client、MODEL 跟 s2_hello.py 一樣
+from dotenv import load_dotenv
+from anthropic import Anthropic
+
+load_dotenv()
+client = Anthropic()
+MODEL = "claude-sonnet-5-5"
+
+
+def get_text(resp):
+    return "".join(b.text for b in resp.content if b.type == "text")
+
 
 messages = []                       # 對話歷史，由「你的程式」保管
+print("開始聊天，輸入 exit 結束。")
 
 while True:
-    q = input("你：")
+    q = input("\n你：")
     if q == "exit":
         break
     messages.append({"role": "user", "content": q})
 
     resp = client.messages.create(
-        model=MODEL, max_tokens=800,
-        system="你是電商平台的數據分析助理，用繁體中文回答。",
+        model=MODEL,
+        max_tokens=2000,
+        output_config={"effort": "low"},
+        system="你是電商平台的數據分析助理，用繁體中文回答，每次回答控制在 100 字以內。",
         messages=messages,          # 每次都送「全部」歷史
     )
-    answer = resp.content[0].text
+    answer = get_text(resp)
     messages.append({"role": "assistant", "content": answer})
     print("AI：", answer)
-    print(f"  (這輪送出 {resp.usage.input_tokens} tokens)")
+    print(f"  (這輪送出 {resp.usage.input_tokens} tokens，歷史共 {len(messages)} 則)")
 ```
 
-跑跑看，你會發現每一輪的 input tokens 越來越多，因為歷史越堆越長。這就是[第 1 站](../llm-prompt/)講的「書桌越來越滿」，也是[第 12 站](../memory-context/)要處理的問題。
+:::tip[動手跑]
+```bash
+python s2_chat.py
+```
+看到 `你：` 就可以打字，按 Enter 送出。不知道要聊什麼的話，照這個順序打，第 3 句是重點：
+
+1. `我們九月辦了新會員首購 85 折，營收 120 萬，花了 15 萬行銷費`
+2. `這樣 ROI 大概多少？`
+3. `剛剛我說營收是多少？`
+4. `exit`
+
+第 3 句它答得出「120 萬」，是因為你的程式把前兩輪對話一起送過去了。同時注意每輪的「送出 tokens」一直變多。
+:::
+
+這就是[第 1 站](../llm-prompt/)講的「書桌越來越滿」，也是[第 12 站](../memory-context/)要處理的問題。
+
+想親眼確認「沒送歷史就不記得」？把 `messages=messages` 改成 `messages=[messages[-1]]`（只送最新一句），再照腳本問一次，第 3 句它就答不出來了。
 
 `messages` 有兩個規則，違反了 API 會直接報錯：第一則一定是 `user`，而且 `user` 和 `assistant` 要輪流出現。
 
 ## 串流輸出：讓文字一個字一個字出現
 
-長的回答可能要等十幾秒，使用者會以為當掉了。串流（streaming）讓模型一邊寫、你一邊收到，聊天介面那種「打字中」的效果就是這樣做的。
+一般呼叫要等模型**全部寫完**才一次拿到結果，長的回答可能要等十幾秒，使用者會以為當掉了。串流（streaming）讓模型一邊寫、你一邊收到，聊天介面那種「打字中」的效果就是這樣做的。
+
+下面這支程式用同一個題目跑兩次，一次一般呼叫、一次串流，各自印出等了多久：
 
 ```python title="s2_stream.py"
-# 開頭的 import、client、MODEL 跟 s2_hello.py 一樣
+import time
+from dotenv import load_dotenv
+from anthropic import Anthropic
 
-with client.messages.stream(
-    model=MODEL,
-    max_tokens=800,
-    messages=[{"role": "user", "content": "寫一段 200 字的九月活動回顧範例"}],
-) as stream:
-    for text in stream.text_stream:     # 每收到一小段文字就印出來
+load_dotenv()
+client = Anthropic()
+MODEL = "claude-sonnet-5-5"
+PROMPT = "寫一篇 500 字的九月活動回顧，分成營收、新客、退款三段。"
+SETTINGS = dict(model=MODEL, max_tokens=4000, output_config={"effort": "low"},
+                messages=[{"role": "user", "content": PROMPT}])
+
+# 1. 一般呼叫：全部寫完才一次回來
+print("【一般呼叫】等待中……")
+t0 = time.perf_counter()
+resp = client.messages.create(**SETTINGS)
+print(f"等了 {time.perf_counter() - t0:.1f} 秒，才看到第一個字（同時也是全部的字）\n")
+
+# 2. 串流：邊寫邊收
+print("【串流】")
+t0 = time.perf_counter()
+first = None
+with client.messages.stream(**SETTINGS) as stream:
+    for text in stream.text_stream:         # 每收到一小段文字就印出來
+        if first is None:
+            first = time.perf_counter() - t0
         print(text, end="", flush=True)
-    final = stream.get_final_message()  # 全部收完後，拿到完整的回應
+    final = stream.get_final_message()      # 全部收完後，拿到完整的回應
 
-print("\n\n用量：", final.usage)
+total = time.perf_counter() - t0
+print(f"\n\n串流：第一個字在 {first:.1f} 秒出現，全部寫完共 {total:.1f} 秒")
+print("用量：", final.usage.output_tokens, "output tokens")
 ```
 
-串流不會比較便宜，總時間也差不多，差別在於**使用者第一個字等多久**。給人看的介面用串流，背景批次處理用一般呼叫就好。
+:::tip[動手跑]
+```bash
+python s2_stream.py
+```
+先會停在「等待中……」好幾秒，然後印出一般呼叫等了多久。接著串流那段，文字會一段一段冒出來。最後一行大概長這樣：
+
+```text
+串流：第一個字在 1.2 秒出現，全部寫完共 11.8 秒
+```
+兩種方式的**總時間差不多**，差別在第一個字：一般呼叫要等全部寫完（例如 12 秒），串流 1 秒多就開始出字。
+:::
+
+串流不會比較便宜，總時間也差不多，改善的是**使用者等待的感受**。給人看的介面用串流，背景批次處理用一般呼叫就好。
+
+:::note[串流開頭空白了好幾秒？]
+如果模型決定先思考，思考的部分不會從 `text_stream` 出來，畫面會先空白一陣子才開始出字。題目越簡單、`effort` 越低，這段空白越短。
+:::
 
 ## 每次花了多少錢？
 
-`usage` 告訴你用了多少 token，乘上單價就是成本。單價寫在[官方價格頁](https://platform.claude.com/docs/en/about-claude/pricing)，以「每百萬 token 多少美元」計算，輸入和輸出的價格不同。
+`usage` 告訴你用了多少 token，乘上單價就是成本。單價寫在[官方價格頁](https://platform.claude.com/docs/en/about-claude/pricing)，以「每百萬 token 多少美元」計算，輸入和輸出的價格不同。思考用掉的 token 算在 `output_tokens` 裡。
 
 ```python title="cost.py"
-# 單價請照官方價格頁填入你用的模型（每百萬 token 的美元）
-PRICE_PER_MTOK = {"input": 3.00, "output": 15.00}
+# 單價照官方價格頁填入你用的模型（每百萬 token 的美元）
+# 下面是 2026 年 12 月 claude-sonnet-5-5 的價格
+PRICE_PER_MTOK = {"input": 2.00, "output": 10.00}
+
 
 def cost_usd(usage):
     return (usage.input_tokens * PRICE_PER_MTOK["input"]
             + usage.output_tokens * PRICE_PER_MTOK["output"]) / 1_000_000
-
-# 用法：print(f"這次花了 ${cost_usd(resp.usage):.5f}")
 ```
 
-上面的單價只是示範，請換成官方頁面上的數字。養成「每次都印出成本」的習慣，[第 14 站](../safety-cost/)講控制成本時會用到。
+`cost.py` 本身不用執行，它是給其他程式「借用」的小工具。在同一個資料夾的程式裡寫 `from cost import cost_usd`，就能用 `cost_usd(resp.usage)` 算出這次花了多少，練習題 1 會用到。養成「每次都印出成本」的習慣，[第 14 站](../safety-cost/)講控制成本時會用到。
 
-## 讓模型先想再答：thinking
+## 讓模型想清楚再答：thinking
 
-遇到需要多步推理的問題，例如「這三個活動，扣掉成本之後哪個最划算？要考慮退款」，可以打開**思考（thinking）**功能。模型會先在內部推理，再寫出答案。
+前面說過，模型預設就會自己判斷要不要思考。遇到需要多步推理的問題，例如「扣掉退款和成本之後哪個活動比較划算」，可以把 `effort` 調高，並請它把**思考摘要**也給你看。
 
 ```python title="s2_thinking.py"
-# 開頭的 import、client、MODEL 跟 s2_hello.py 一樣
+from dotenv import load_dotenv
+from anthropic import Anthropic
+
+load_dotenv()
+client = Anthropic()
+MODEL = "claude-sonnet-5-5"
 
 resp = client.messages.create(
     model=MODEL,
-    max_tokens=4000,
-    thinking={"type": "adaptive"},        # 讓模型自己判斷要不要想、想多久
-    output_config={"effort": "medium"},   # 推理深度：low / medium / high
+    max_tokens=8000,
+    thinking={"type": "adaptive", "display": "summarized"},  # 回傳思考摘要
+    output_config={"effort": "high"},                        # 推理深度：low / medium / high
     messages=[{"role": "user", "content": "活動 A 營收 100 萬、退款 30 萬、成本 5 萬；"
                "活動 B 營收 80 萬、退款 10 萬、成本 12 萬。哪個 ROI 比較高？"}],
 )
+
 for block in resp.content:
-    print(block.type, ":", getattr(block, "thinking", None) or getattr(block, "text", ""))
+    if block.type == "thinking":
+        print("【思考摘要】\n", block.thinking, "\n")
+    elif block.type == "text":
+        print("【回答】\n", block.text)
+
+print("\n思考用了", resp.usage.output_tokens_details.thinking_tokens, "tokens")
 ```
 
-回應裡會多出 `thinking` 區塊（推理過程的摘要），接著才是 `text` 區塊（答案）。幾個重點：
+:::tip[動手跑]
+```bash
+python s2_thinking.py
+```
+先印出【思考摘要】（模型怎麼一步步算），再印出【回答】。最後一行可以看到思考花了多少 token。把 `effort` 改成 `"low"` 再跑一次，比較思考的長度和答案有沒有差別。
+:::
 
-- **`effort` 決定想多深。** 越高越準，但越慢、越貴（思考的內容也算輸出 token）。簡單的分類、抽取用 `low` 就夠了。
-- **不是每個問題都需要。** 查一個數字、翻譯一段話，打開思考只是浪費。
+幾個重點：
+
+- **`effort` 決定想多深。** 越高越仔細，但越慢、越貴。簡單的分類、抽取用 `low` 就夠了。
+- **`display: "summarized"`** 只是決定要不要把思考摘要給你看。不加的話模型一樣會想、一樣計費，只是思考區塊的內容是空的。
 - **舊版教學的寫法。** 網路上常見 `thinking={"type": "enabled", "budget_tokens": 10000}`，那是舊模型的寫法，新模型會回傳 400 錯誤。以[官方文件](https://platform.claude.com/docs/en/build-with-claude/thinking)為準。
 
 ## 不只是文字：讀圖片和 PDF
 
 Claude 也能讀圖片和 PDF。分析師很常用到：讀一張別人貼的圖表截圖、讀一份 PDF 格式的活動企劃書。
 
+先[下載範例圖 sales_chart.png](/learning-notes/data/ai-agent/sales_chart.png)（九月每日營收，裡面藏了兩個異常點），放進 `ai-agent-lab` 資料夾，和程式放在一起。
+
 ```python title="s2_vision.py"
 import base64
-# 開頭的 import、client、MODEL 跟 s2_hello.py 一樣
+from dotenv import load_dotenv
+from anthropic import Anthropic
+
+load_dotenv()
+client = Anthropic()
+MODEL = "claude-sonnet-5-5"
+
+
+def get_text(resp):
+    return "".join(b.text for b in resp.content if b.type == "text")
+
 
 with open("sales_chart.png", "rb") as f:
     img = base64.standard_b64encode(f.read()).decode()
 
 resp = client.messages.create(
-    model=MODEL, max_tokens=800,
+    model=MODEL,
+    max_tokens=2000,
+    output_config={"effort": "low"},
     messages=[{"role": "user", "content": [
         {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": img}},
-        {"type": "text", "text": "這張圖的趨勢是什麼？有沒有異常的地方？"},
+        {"type": "text", "text": "這張圖的趨勢是什麼？有沒有異常的地方？用繁體中文回答。"},
     ]}],
 )
-print(resp.content[0].text)
+print(get_text(resp))
+print("\n這次用了", resp.usage.input_tokens, "input tokens")
 ```
+
+:::tip[動手跑]
+```bash
+python s2_vision.py
+```
+它應該會說出整體緩慢上升，並找出兩個異常：**9/14 左右突然掉到 20 萬出頭**、**9/21 左右暴增到將近 90 萬**。注意 input tokens 比純文字多很多，圖片很吃 token。
+
+如果出現 `FileNotFoundError`，代表圖片沒有放在和程式同一個資料夾。
+:::
 
 PDF 的寫法幾乎一樣，把 `image` 換成 `document`、`media_type` 換成 `application/pdf`。注意兩件事：圖片和 PDF 會用掉不少 token；**從圖表「讀」出來的數字是估計值**，需要精確數字時，還是要拿原始資料。
 
@@ -235,31 +405,66 @@ PDF 的寫法幾乎一樣，把 `image` 換成 `document`、`media_type` 換成 
 
 - **`AuthenticationError`**：API key 沒讀到。檢查 `.env` 檔名、內容有沒有多空白、程式有沒有先呼叫 `load_dotenv()`。
 - **錯誤訊息出現 `credit balance is too low`**：帳戶沒有額度。回 Claude Console 儲值，儲值後通常馬上就能用。
-- **`content[0].text` 報錯**：之後回應裡可能有工具呼叫或其他類型的區塊，第一塊不一定是文字。保險的寫法是把所有 `type == "text"` 的區塊接起來。
-- **答案被切斷**：`stop_reason` 是 `max_tokens`，把 `max_tokens` 調高。
+- **`'ThinkingBlock' object has no attribute 'text'`**：用了 `resp.content[0].text`，但第一塊是思考區塊。改用 `get_text(resp)`。
+- **`ModuleNotFoundError: No module named 'anthropic'`**：虛擬環境沒啟動。先 `source .venv/bin/activate`，確認提示字元前面有 `(.venv)`。
+- **答案很短或空白、`stop_reason` 是 `max_tokens`**：思考加回答超過上限了。把 `max_tokens` 調高，或把 `effort` 調低。
 - **對話越聊越慢、越貴**：因為每次都送整段歷史，這是正常的，第 12 站會教你怎麼整理。
 - **忘了把 AI 的回答加回 `messages`**：下一輪它就不知道自己上一句說了什麼。
 
 ## 練習題
 
-**題 1.** 改寫 `s2_chat.py`，讓它在每一輪結束時印出「這輪花費」和「累計花費」。
+**題 1.** 讓聊天程式在每一輪結束時印出「這輪花費」和「累計花費」。
+
+做法：複製一份 `s2_chat.py`，存成 `s2_chat_cost.py`，用上面的 `cost.py` 算錢。要改的地方有三個：開頭 import `cost_usd`、迴圈前面準備一個累計變數、每輪拿到 `resp` 之後算錢並印出來。
 
 <details>
 <summary>參考解答</summary>
 
-```python
-total = 0.0
-# ……在迴圈裡、拿到 resp 之後：
-c = cost_usd(resp.usage)
-total += c
-print(f"  (這輪 ${c:.5f}，累計 ${total:.5f})")
+```python title="s2_chat_cost.py"
+from dotenv import load_dotenv
+from anthropic import Anthropic
+from cost import cost_usd           # ① 借用 cost.py 的函式（兩個檔案要在同一個資料夾）
+
+load_dotenv()
+client = Anthropic()
+MODEL = "claude-sonnet-5-5"
+
+
+def get_text(resp):
+    return "".join(b.text for b in resp.content if b.type == "text")
+
+
+messages = []
+total = 0.0                         # ② 累計花費，放在迴圈外面
+print("開始聊天，輸入 exit 結束。")
+
+while True:
+    q = input("\n你：")
+    if q == "exit":
+        break
+    messages.append({"role": "user", "content": q})
+
+    resp = client.messages.create(
+        model=MODEL,
+        max_tokens=2000,
+        output_config={"effort": "low"},
+        system="你是電商平台的數據分析助理，用繁體中文回答，每次回答控制在 100 字以內。",
+        messages=messages,
+    )
+    answer = get_text(resp)
+    messages.append({"role": "assistant", "content": answer})
+    print("AI：", answer)
+
+    c = cost_usd(resp.usage)        # ③ 每輪算一次，加進累計
+    total += c
+    print(f"  (這輪 ${c:.5f}，累計 ${total:.5f})")
 ```
 
-你會看到每輪的花費越來越高，因為 input tokens 一直變多。
+執行 `python s2_chat_cost.py`，照 `s2_chat.py` 的對話腳本聊幾輪。你會看到每輪的花費越來越高，因為 input tokens 一直變多。
 
 </details>
 
-**題 2.** 寫一支程式，對下面 5 段活動描述各呼叫一次，請 AI 回答「活動類型、目標客群、主要指標」，把結果存進一個清單，最後印出來。
+**題 2.** 新增 `s2_batch.py`，對下面 5 段活動描述各呼叫一次，請 AI 回答「活動類型、目標客群、主要指標」，把結果存進一個清單，最後一起印出來。
 
 ```python
 CAMPAIGNS = [
@@ -271,24 +476,48 @@ CAMPAIGNS = [
 ]
 ```
 
+提示：用 `for` 迴圈跑過 `CAMPAIGNS`，每次呼叫都是獨立的一次請求（不需要對話歷史），用 `system` 規定回答格式。
+
 <details>
 <summary>參考解答</summary>
 
-```python
+```python title="s2_batch.py"
+from dotenv import load_dotenv
+from anthropic import Anthropic
+
+load_dotenv()
+client = Anthropic()
+MODEL = "claude-sonnet-5-5"
+
+
+def get_text(resp):
+    return "".join(b.text for b in resp.content if b.type == "text")
+
+
+CAMPAIGNS = [
+    "八月滿千送百，消費滿 1000 元回饋 100 元購物金",
+    "九月新會員首購 85 折",
+    "十月抽獎，消費一筆就有一次抽 iPhone 的機會",
+    "週三拿鐵第二杯半價",
+    "沉睡會員回流，寄送 50 元折價券",
+]
+
 results = []
 for text in CAMPAIGNS:
     resp = client.messages.create(
-        model=MODEL, max_tokens=300,
-        system="你是行銷分析師。用一行回答：活動類型｜目標客群｜主要指標",
+        model=MODEL,
+        max_tokens=1000,
+        output_config={"effort": "low"},
+        system="你是行銷分析師。只用一行回答，格式：活動類型｜目標客群｜主要指標",
         messages=[{"role": "user", "content": text}],
     )
-    results.append({"campaign": text, "answer": resp.content[0].text})
+    results.append({"campaign": text, "answer": get_text(resp)})
 
 for r in results:
     print(r["campaign"], "→", r["answer"])
 ```
 
-注意輸出格式每次可能有點不一樣，有時候多一句開場白，程式很難穩定讀取。下一站就是要解決這個問題。
+執行 `python s2_batch.py`，大約十幾秒後會印出 5 行結果。注意輸出格式每次可能有點不一樣，有時候多一句開場白，程式很難穩定讀取。下一站就是要解決這個問題。
 
 </details>
 
@@ -296,9 +525,9 @@ for r in results:
 	id="agent-s2"
 	items={[
 		'完成環境設定，確認 <code>.env</code> 被 Git 忽略',
-		'跑通 <code>s2_hello.py</code>，看懂 <code>stop_reason</code> 和 <code>usage</code>',
-		'跑 <code>s2_chat.py</code> 聊 5 輪，觀察 input tokens 怎麼增加',
-		'跑 <code>s2_stream.py</code>，比較串流和一般呼叫在「第一個字出現」的時間差',
+		'跑通 <code>s2_hello.py</code>，看懂回應裡的區塊、<code>stop_reason</code> 和 <code>usage</code>',
+		'照對話腳本跑 <code>s2_chat.py</code>，確認它記得前面的內容，並觀察 input tokens 怎麼增加',
+		'跑 <code>s2_stream.py</code>，比較一般呼叫和串流的「第一個字」等了幾秒',
 		'完成練習題 1，讓聊天程式印出每輪和累計花費',
 	]}
 />

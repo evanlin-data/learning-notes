@@ -59,7 +59,8 @@ class CampaignInfo(BaseModel):
 
 resp = client.messages.parse(
     model=MODEL,
-    max_tokens=500,
+    max_tokens=2000,
+    output_config={"effort": "low"},  # 簡單的判斷，不用想太久
     system="你是行銷分析師，根據活動描述判斷活動屬性。",
     messages=[{"role": "user", "content": "八月滿千送百，消費滿 1000 元回饋 100 元購物金"}],
     output_format=CampaignInfo,      # 告訴 API：輸出必須符合這個格式
@@ -94,9 +95,10 @@ schema = {
 
 resp = client.messages.create(
     model=MODEL,
-    max_tokens=500,
+    max_tokens=2000,
     messages=[{"role": "user", "content": "九月新會員首購 85 折"}],
-    output_config={"format": {"type": "json_schema", "schema": schema}},
+    output_config={"effort": "low",
+                   "format": {"type": "json_schema", "schema": schema}},
 )
 
 text = next(b.text for b in resp.content if b.type == "text")
@@ -156,7 +158,8 @@ ok, failed = [], []
 for text in CAMPAIGNS:
     try:
         resp = client.messages.parse(
-            model=MODEL, max_tokens=500,
+            model=MODEL, max_tokens=2000,
+            output_config={"effort": "low"},
             system="你是行銷分析師，根據活動描述判斷活動屬性。",
             messages=[{"role": "user", "content": text}],
             output_format=CampaignInfo,
@@ -213,7 +216,7 @@ class Review(BaseModel):
 
 </details>
 
-**題 2.** 下面這段程式有三個問題，請找出來。
+**題 2.** 下面這段程式有四個問題，請找出來。
 
 ```python
 results = []
@@ -231,6 +234,7 @@ for r in reviews:
 1. 只靠 prompt 要求 JSON，格式不保證，應該用 `output_config` 或 `messages.parse`。
 2. `max_tokens=50` 太小，JSON 很容易被切斷，而且沒有檢查 `stop_reason`。
 3. 沒有 try/except，任何一筆出錯整個迴圈就停了，前面的結果也沒存下來。
+4. `resp.content[0].text` 假設第一塊一定是文字，但模型先思考時第一塊是 `thinking` 區塊，會直接報錯。要用第 2 站的 `get_text()`，或直接用 `messages.parse`。
 
 </details>
 

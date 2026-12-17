@@ -125,7 +125,7 @@ class Verdict(BaseModel):
 
 def judge(report, source_data):
     resp = client.messages.parse(
-        model=MODEL, max_tokens=500,
+        model=MODEL, max_tokens=2000,
         system="你是嚴格的數據報告審查者。只根據提供的資料判斷，不確定就判 fail。",
         messages=[{"role": "user", "content":
                    f"<data>{source_data}</data>\n<report>{report}</report>\n依照欄位逐項評分。"}],

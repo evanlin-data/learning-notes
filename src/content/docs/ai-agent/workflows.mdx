@@ -40,7 +40,7 @@ load_dotenv()
 client = Anthropic()
 MODEL = "claude-sonnet-5-5"
 
-def ask(prompt, system="你是電商平台的數據分析師，用繁體中文回答。", max_tokens=1000):
+def ask(prompt, system="你是電商平台的數據分析師，用繁體中文回答。", max_tokens=4000):
     resp = client.messages.create(model=MODEL, max_tokens=max_tokens, system=system,
                                   messages=[{"role": "user", "content": prompt}])
     return "".join(b.text for b in resp.content if b.type == "text")
@@ -96,7 +96,8 @@ class Route(BaseModel):
 
 def classify(text):
     resp = client.messages.parse(
-        model=MODEL, max_tokens=100,
+        model=MODEL, max_tokens=1000,
+        output_config={"effort": "low"},      # 分類很簡單，想太久只是浪費
         system="把分析需求分類。metric_question：問某個數字；definition：問指標怎麼算；"
                "report_request：要一份報告；other：其他。",
         messages=[{"role": "user", "content": text}],

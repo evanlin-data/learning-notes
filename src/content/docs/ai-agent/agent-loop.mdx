@@ -133,7 +133,7 @@ SYSTEM = """你是電商平台的數據分析 Agent。
 def run_agent(question, max_steps=10):
     messages = [{"role": "user", "content": question}]
     for step in range(1, max_steps + 1):              # 安全閥：最多跑幾輪
-        resp = client.messages.create(model=MODEL, max_tokens=2000,
+        resp = client.messages.create(model=MODEL, max_tokens=4000,
                                       system=SYSTEM, tools=tools, messages=messages)
         messages.append({"role": "assistant", "content": resp.content})
 
@@ -195,7 +195,7 @@ def run_agent(question, max_steps=10, max_total_tokens=50_000):
     TRACE.clear()
     for step in range(1, max_steps + 1):
         t0 = time.time()
-        resp = client.messages.create(model=MODEL, max_tokens=2000,
+        resp = client.messages.create(model=MODEL, max_tokens=4000,
                                       system=SYSTEM, tools=tools, messages=messages)
         used += resp.usage.input_tokens + resp.usage.output_tokens
         messages.append({"role": "assistant", "content": resp.content})

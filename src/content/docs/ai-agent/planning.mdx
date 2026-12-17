@@ -46,7 +46,7 @@ class Plan(BaseModel):
 
 def make_plan(task):
     resp = client.messages.parse(
-        model=MODEL, max_tokens=1500,
+        model=MODEL, max_tokens=4000,
         system="你是資深分析師。把任務拆成 3 到 6 個步驟，每一步只做一件事、可以獨立查證。"
                "資料庫有 campaigns 和 daily_metrics 兩張表。",
         messages=[{"role": "user", "content": task}],
@@ -90,7 +90,7 @@ class Review(BaseModel):
 
 def review_plan(task, done, remaining):
     resp = client.messages.parse(
-        model=MODEL, max_tokens=1500,
+        model=MODEL, max_tokens=4000,
         system="你負責檢查分析計畫。根據已完成的結果，判斷剩下的步驟是否還合理。"
                "沒問題就 continue；需要調整就 revise 並給出新的剩餘步驟；任務已完成就 finish。",
         messages=[{"role": "user", "content":

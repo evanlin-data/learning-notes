@@ -67,7 +67,7 @@ MANAGER_SYSTEM = """你是分析主管。收到大問題時：
 def run_manager(question, max_steps=8):
     messages = [{"role": "user", "content": question}]
     for _ in range(max_steps):
-        resp = client.messages.create(model=MODEL, max_tokens=2000, system=MANAGER_SYSTEM,
+        resp = client.messages.create(model=MODEL, max_tokens=4000, system=MANAGER_SYSTEM,
                                       tools=manager_tools, messages=messages)
         messages.append({"role": "assistant", "content": resp.content})
         if resp.stop_reason != "tool_use":
