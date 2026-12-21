@@ -41,7 +41,13 @@ AI 寫的程式可能有 bug、可能無窮迴圈、可能剛好刪掉檔案。�
 
 ## 做法一：自己做一個 `run_python` 工具
 
-先把資料匯出成 CSV，放進一個專門給 Agent 用的資料夾：
+先安裝這一站會用到的套件（AI 寫的程式會用你虛擬環境裡的 Python 執行，所以 pandas 和 matplotlib 要裝在這裡）：
+
+```bash title="終端機"
+pip install pandas matplotlib
+```
+
+再把資料匯出成 CSV，放進一個專門給 Agent 用的資料夾：
 
 ```python title="s6_prepare.py"
 import sqlite3, pandas as pd
@@ -55,6 +61,16 @@ for table in ["campaigns", "daily_metrics"]:
     pd.read_sql(f"SELECT * FROM {table}", con).to_csv(SANDBOX / f"{table}.csv", index=False)
 print("已匯出到", SANDBOX)
 ```
+
+:::tip[動手跑]
+```bash
+python s6_prepare.py
+```
+```text
+已匯出到 /Users/你的名字/.../ai-agent-lab/sandbox
+```
+`ai-agent-lab` 裡會多一個 `sandbox` 資料夾，裡面有 `campaigns.csv` 和 `daily_metrics.csv`。
+:::
 
 接著寫工具：把 AI 寫的程式存成檔案，在 `sandbox/` 資料夾裡用另一個 Python 程序執行，限制時間，只把輸出的前幾千字交回去。
 
@@ -95,6 +111,20 @@ code_tool = {
 }
 ```
 
+:::tip[動手跑]
+`code_tools.py` 是工具，本身不用執行。先確認它能跑程式，而且讀不到你的 API key：
+
+```bash
+python -c "from code_tools import run_python; print(run_python('print(1+1)'))"
+python -c "from code_tools import run_python; print(run_python('import os; print(os.environ.get(\"ANTHROPIC_API_KEY\"))'))"
+```
+```text
+{'stdout': '2\n', 'stderr': '', 'exit_code': 0}
+{'stdout': 'None\n', 'stderr': '', 'exit_code': 0}
+```
+第二行印出 `None`，代表 AI 寫的程式拿不到你的 key。
+:::
+
 幾個細節：
 
 - **`env`** 只給最少的環境變數，AI 寫的程式就讀不到你的 `ANTHROPIC_API_KEY`。
@@ -122,6 +152,15 @@ print(run_agent("比較三個活動每日營收的平均值和標準差，哪個
                 "畫一張三個活動每日營收的折線圖，存成 trend.png。"))
 ```
 
+:::tip[動手跑]
+```bash
+python s6_agent.py
+```
+你會看到它交替使用 `run_sql` 和 `run_python`，最後回答哪個活動最穩定。三個活動每日營收的平均都在 3.1～3.2 萬美元左右，**LD2026_10 的標準差最小（約 4,500），最穩定**。
+
+跑完打開 `sandbox/trend.png`，就是它畫的折線圖（圖存在 sandbox 裡，因為程式是在那個資料夾執行的）。
+:::
+
 跑起來時觀察它的過程：通常會先寫一段程式看資料長什麼樣子（`df.head()`），再寫正式的計算。遇到錯誤，例如欄位名稱打錯，它會讀 `stderr` 自己修。這就是吳恩達說的「用程式執行做規劃」：**程式本身就是一份精確的計畫**。
 
 ## 做法二：官方的程式執行工具
@@ -138,7 +177,7 @@ MODEL = "claude-sonnet-5-5"
 
 resp = client.messages.create(
     model=MODEL, max_tokens=4000,
-    tools=[{"type": "code_execution_20250825", "name": "code_execution"}],
+    tools=[{"type": "code_execution_20260521", "name": "code_execution"}],
     messages=[{"role": "user", "content":
                "產生 1 到 100 的質數，計算它們的平均值和中位數，並說明你怎麼算的。"}],
 )
@@ -146,6 +185,13 @@ for block in resp.content:
     if block.type == "text":
         print(block.text)
 ```
+
+:::tip[動手跑]
+```bash
+python s6_server_tool.py
+```
+它會說明自己寫了程式來算，結果是：1 到 100 有 **25 個質數**，平均值 **42.4**，中位數 **41**。這些程式是在 Anthropic 的雲端跑的，你的電腦上不會多出任何檔案。
+:::
 
 這種在 Anthropic 那邊執行的工具叫做**伺服器端工具**（server tool），跟你自己寫的工具不同：你不用執行任何東西，回應裡會直接包含執行過程和結果。沙箱裡已經裝好 pandas、numpy、matplotlib 等常用套件，但**沒有網路**；要分析自己的資料，需要先用 Files API 上傳檔案。
 

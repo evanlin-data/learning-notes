@@ -60,12 +60,7 @@ def ask(q: Question):
     return {"request_id": request_id, "answer": answer}
 ```
 
-```bash title="終端機"
-uvicorn s15_server:app --reload
-# 另開一個終端機測試：
-curl -X POST localhost:8000/ask -H "Content-Type: application/json" \
-     -d '{"question": "CP2026_09 的總營收是多少？"}'
-```
+`save_trace` 寫在下面的 [Tracing](#tracing記下每一步) 一節，兩個檔案都建好之後再一起跑。
 
 幾個上線時要注意的事：
 
@@ -128,6 +123,27 @@ def save_trace(request_id, user, question, answer, status, seconds, steps):
         }, ensure_ascii=False) + "\n")
 ```
 
+`s15_server.py` 和 `tracing.py` 都建好了，把服務跑起來：
+
+```bash title="終端機"
+uvicorn s15_server:app --reload
+```
+
+:::tip[動手跑]
+看到 `Uvicorn running on http://127.0.0.1:8000` 就代表服務啟動了。這個終端機要**一直開著**。另開一個新的終端機（記得也要 `source .venv/bin/activate`），送一個問題過去：
+
+```bash
+curl -X POST localhost:8000/ask -H "Content-Type: application/json" \
+     -d '{"question": "CP2026_09 的總營收是多少？"}'
+```
+```text
+{"request_id":"3f9a1c2b7d4e","answer":"CP2026_09 的總營收約為 957,172.40 美元……"}
+```
+也可以用瀏覽器打開 <code>http://127.0.0.1:8000/docs</code>，FastAPI 會自動產生一個測試頁面，點 **Try it out** 就能送問題。
+
+每送一個問題，`logs/traces.jsonl` 就多一行紀錄。多問幾題（包括一題資料裡沒有的），下一節會用 SQL 分析這份 log。
+:::
+
 規模變大之後，可以改用專門的工具。業界正在把 AI 的 tracing 格式標準化（[OpenTelemetry 的 GenAI 規範](https://opentelemetry.io/docs/specs/semconv/gen-ai/)），像 [Langfuse](https://langfuse.com/) 這類開源工具可以收集 trace、畫出上面那種樹狀圖，還能直接在介面上做評估。概念跟你自己寫的完全一樣。
 
 ## 用 SQL 監控：你的老本行
@@ -146,6 +162,37 @@ FROM read_json_auto('logs/traces.jsonl')
 GROUP BY day
 ORDER BY day;
 ```
+
+把查詢存成一支小程式來跑：
+
+```python title="s15_monitor.py"
+import duckdb
+
+print(duckdb.sql("""
+SELECT CAST(time AS DATE) AS day, COUNT(*) AS requests,
+       ROUND(AVG(CASE WHEN status = 'ok' THEN 1 ELSE 0 END), 3) AS success_rate,
+       ROUND(AVG(seconds), 1) AS avg_seconds,
+       ROUND(SUM(tool_errors) * 1.0 / COUNT(*), 2) AS tool_errors_per_request
+FROM read_json_auto('logs/traces.jsonl')
+GROUP BY day ORDER BY day
+"""))
+```
+
+:::tip[動手跑]
+```bash
+pip install duckdb
+python s15_monitor.py
+```
+```text
+┌────────────┬──────────┬──────────────┬─────────────┬─────────────────────────┐
+│    day     │ requests │ success_rate │ avg_seconds │ tool_errors_per_request │
+│    date    │  int64   │    double    │   double    │         double          │
+├────────────┼──────────┼──────────────┼─────────────┼─────────────────────────┤
+│ 2026-12-21 │        5 │          1.0 │        14.2 │                     0.2 │
+└────────────┴──────────┴──────────────┴─────────────┴─────────────────────────┘
+```
+數字取決於你剛才送了幾個問題。要先用上一節的服務送過問題，`logs/traces.jsonl` 才會存在。
+:::
 
 值得每天看的指標：
 

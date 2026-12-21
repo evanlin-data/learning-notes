@@ -58,6 +58,20 @@ description: 撰寫活動成效報告時使用。觸發情境：活動週報、c
 - 參與人數要用 COUNT(DISTINCT user_id)，不是 COUNT(*)
 ```
 
+:::tip[動手跑]
+先做一個**只有 `SKILL.md` 的最小版本**就好，附檔之後再補。需要先完成[第 9 站](../mcp/)的 `claude mcp add`。
+
+1. 在 `ai-agent-lab` 裡建立資料夾：`mkdir -p .claude/skills/campaign-report`
+2. 在裡面新增 `SKILL.md`，貼上上面的內容，但把步驟 3～5 換成這兩行（因為還沒有附檔）：
+   ```markdown
+   3. 淨營收 = 營收 - 退款；ROI = (淨營收 - 活動成本) / 活動成本
+   4. 寫成三點摘要，每點附數字，最後列出一個風險
+   ```
+3. 在 `ai-agent-lab` 執行 `claude`，輸入：`幫我寫一份 CP2026_09 的活動成效報告`
+
+你會看到 Claude Code 先載入 `campaign-report` 這個 Skill，接著照步驟呼叫 `get_schema`、`run_sql`，最後交出三點摘要。也可以直接輸入 `/campaign-report` 手動叫用。把 description 裡的觸發詞刪掉幾個再問一次，觀察它還會不會自動載入。
+:::
+
 ## 聰明的地方：按需載入
 
 你可能會想：如果有 50 個 Skill，全塞進 context 不就爆了？Skill 的設計是**分層載入**：
@@ -103,13 +117,13 @@ Claude Code 本身就是一個成熟的 Agent，用好它也是一種能力展�
 AI Agent 學習用的練習專案。
 
 ## 規則
-- 只使用假資料（data/ 底下由 make_demo_db.py 產生），不放任何真實公司或客戶資料
+- 只使用假資料（campaign_demo.db 由 make_demo_db.py 產生），不放任何真實公司或客戶資料
 - API key 放在 .env，不可以寫進程式碼或 commit
 - 資料庫一律用唯讀連線
 
 ## 常用指令
 - 產生資料庫：python make_demo_db.py
-- 跑評估：python evals/run_eval.py
+- 跑評估：python s13_eval.py
 ```
 
 CLAUDE.md 跟 Skill 的差別：CLAUDE.md **每次都載入**，所以要短；Skill **用到才載入**，所以可以詳細。

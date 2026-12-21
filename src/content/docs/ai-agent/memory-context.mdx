@@ -56,10 +56,33 @@ def compact(messages, keep_last=4):
     return [{"role": "user", "content": f"（先前對話的摘要）\n{summary}"},
             {"role": "assistant", "content": "了解，我會根據這份摘要繼續。"}] + recent
 
-# 在聊天迴圈裡：
+# 用法：在聊天迴圈裡加上
 # if count_tokens(messages) > 20_000:
 #     messages = compact(messages)
+
+if __name__ == "__main__":                      # 示範：用一段假的長對話試試看
+    messages = []
+    for i in range(1, 6):
+        messages.append({"role": "user", "content": f"第 {i} 個問題：CB2026_08 第 {i} 週的營收怎麼樣？" + "（補充說明）" * 40})
+        messages.append({"role": "assistant", "content": f"第 {i} 週營收約 {20 + i} 萬美元，比前一週成長。" + "（分析細節）" * 40})
+    print("壓縮前：", len(messages), "則，", count_tokens(messages), "tokens")
+    messages = compact(messages)
+    print("壓縮後：", len(messages), "則，", count_tokens(messages), "tokens")
+    print("\n摘要內容：\n", messages[0]["content"])
 ```
+
+:::tip[動手跑]
+需要第 7 站的 `llm.py` 在同一個資料夾。
+
+```bash
+python s12_compact.py
+```
+```text
+壓縮前： 10 則， 2400 tokens
+壓縮後： 6 則， 1300 tokens
+```
+token 數會不一樣，但壓縮後應該明顯變少。再看印出來的摘要，有沒有保留每一週的營收數字？沒有的話，就是摘要 prompt 要再寫清楚的地方。
+:::
 
 摘要的 prompt 要寫清楚**保留什麼**：使用者的目標、確認過的數字、還沒解決的問題。不然 AI 會把關鍵的數字「摘要」掉。
 
@@ -97,7 +120,21 @@ memory_tools = [
 
 # 每次啟動 Agent 時，把筆記放進 system prompt：
 # SYSTEM = BASE_SYSTEM + "\n\n<notes>\n" + read_notes()["notes"] + "\n</notes>"
+
+if __name__ == "__main__":                      # 示範：記一筆、再讀出來
+    save_note("主管習慣看淨營收，不看總營收")
+    print(read_notes()["notes"])
 ```
+
+:::tip[動手跑]
+```bash
+python s12_memory.py
+```
+```text
+- 2026-12-21 主管習慣看淨營收，不看總營收
+```
+資料夾裡會多一個 `agent_notes.md`。再執行一次，會看到兩行，因為筆記是**累積**的，關掉程式也不會消失。這就是長期記憶和對話歷史最大的不同。
+:::
 
 把 `save_note` 加進[第 5 站](../agent-loop/) Agent 的工具清單，告訴它「學到新東西時記下來」。下次啟動時，它就知道上次學到的事，例如「`promo_cost_usd` 在抽獎活動裡是獎品成本」。
 

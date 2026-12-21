@@ -89,6 +89,19 @@ def answer(question):
 print(answer("這個活動划算嗎？ROI 怎麼算？"))
 ```
 
+:::tip[動手跑]
+需要第 7 站的 `llm.py` 在同一個資料夾。
+
+```bash
+python s11_mini_rag.py
+```
+```text
+ROI 的計算方式是（淨營收 − 活動成本）÷ 活動成本，活動成本為零時不計算 [metrics.md#ROI]。
+文件沒有提供這個活動的實際數字，所以無法判斷是否划算。
+```
+重點是句尾的 `[id]` 出處，以及它承認「文件沒寫的不知道」。把最後一行的問題改成「抽獎的運費算成本嗎？」再跑一次，看它怎麼引用 `rules.md`。
+:::
+
 這段程式有三個重點，換成任何 RAG 工具都適用：
 
 - **搜不到就直說。** 不要把空的 context 交給 AI，它會用自己的印象亂答。
@@ -120,6 +133,19 @@ res = col.query(query_texts=["net revenue 怎麼算？"], n_results=2)
 for doc_id, text, dist in zip(res["ids"][0], res["documents"][0], res["distances"][0]):
     print(f"{dist:.3f}  {doc_id}  {text}")
 ```
+
+:::tip[動手跑]
+```bash
+python s11_vector_rag.py
+```
+第一次執行會下載多語言的 embedding 模型（幾百 MB），要等一下，之後就很快。結果會列出兩個最相近的段落，數字越小越相近：
+
+```text
+0.512  metrics.md#淨營收  淨營收 = 活動期間營收 - 退款，不含測試帳號的訂單。
+0.893  metrics.md#ROI  ROI = (淨營收 - 活動成本) / 活動成本，活動成本為零時不計算。
+```
+距離的數字會不一樣，但第一名應該是「淨營收」那段。問題是英文的 net revenue，文件是中文，關鍵字版完全比對不到，embedding 版卻找得到。
+:::
 
 用「net revenue 怎麼算？」測試：關鍵字版找不到任何東西，embedding 版應該能找到淨營收那一段。
 

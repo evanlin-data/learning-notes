@@ -85,6 +85,25 @@ def run_manager(question, max_steps=8):
 print(run_manager("幫我做一份三個活動的季度回顧：營收表現、成本效益、參與人數。"))
 ```
 
+:::tip[動手跑]
+```bash
+python s16_subagent.py
+```
+先看到主管把問題拆開派出去，每個子任務底下是分析師 Agent 自己的 `[第 n 步]`，最後是整合好的報告：
+
+```text
+[分派] 查詢 CB2026_08、CP2026_09、LD2026_10 三個活動的營收、退款與淨營收
+[第 1 步] get_schema {}
+……
+[分派] 計算三個活動的活動成本與 ROI
+……
+[分派] 查詢三個活動各自的不重複參與人數
+……
+（整合後的季度回顧報告）
+```
+這支程式呼叫次數多，大約要跑 1～3 分鐘。
+:::
+
 注意 system prompt 的第 2 點：**「分析師看不到這段對話」。** 這是多 Agent 最常出錯的地方，主管以為子 Agent 知道背景，其實它什麼都不知道。
 
 這個版本的子 Agent 是一個一個執行的。如果子任務彼此獨立，可以用第 7 站的 `ThreadPoolExecutor` 同時執行，總時間就是最慢的那一個。
@@ -106,6 +125,9 @@ SDK 可以直接接上[第 9 站](../mcp/)寫的 `campaign_server.py`。你不�
 ```python title="s16_sdk.py"
 import asyncio
 from claude_agent_sdk import query, ClaudeAgentOptions, ResultMessage
+from dotenv import load_dotenv
+
+load_dotenv()                                   # SDK 從環境變數讀 ANTHROPIC_API_KEY
 
 options = ClaudeAgentOptions(
     system_prompt="你是電商平台的數據分析 Agent。所有數字都必須來自查詢結果。"
@@ -130,6 +152,19 @@ async def main():
 asyncio.run(main())
 ```
 
+:::tip[動手跑]
+先把 `/完整路徑/ai-agent-lab` 換成你的路徑（在 `ai-agent-lab` 的終端機輸入 `pwd` 就會印出來），兩個地方都要換。
+
+```bash
+python s16_sdk.py
+```
+```text
+LD2026_10 的 ROI 最高，約 69 倍……
+花費 $0.0412
+```
+你沒有寫任何迴圈或工具說明，SDK 自己啟動了第 9 站的 MCP server、呼叫工具、算出答案，最後還告訴你花了多少錢。
+:::
+
 對照第 5 站的 50 行：迴圈、工具執行、錯誤交回、步數上限、成本計算，全部變成幾個設定。MCP 工具在 SDK 裡的名稱格式是 `mcp__<server 名稱>__<工具名稱>`。
 
 ### 加上 subagent
@@ -139,6 +174,9 @@ asyncio.run(main())
 ```python title="s16_sdk_agents.py"
 import asyncio
 from claude_agent_sdk import query, ClaudeAgentOptions, AgentDefinition, ResultMessage
+from dotenv import load_dotenv
+
+load_dotenv()                                   # SDK 從環境變數讀 ANTHROPIC_API_KEY
 
 options = ClaudeAgentOptions(
     system_prompt="你是分析主管。大問題請拆開交給 analyst 子 Agent，收齊後整合成報告。",
@@ -169,6 +207,15 @@ async def main():
 
 asyncio.run(main())
 ```
+
+:::tip[動手跑]
+一樣先把兩個 `/完整路徑/ai-agent-lab` 換成你的路徑。
+
+```bash
+python s16_sdk_agents.py
+```
+主管會把工作派給 `analyst` 子 Agent，最後印出比較報告和花費。跟 `s16_subagent.py` 比較一下：同樣的「主管分派」，用 SDK 寫只要設定 `agents`。
+:::
 
 `description` 決定主管什麼時候會派工給它，跟工具說明、Skill 的 description 是同一個道理。`tools` 限制子 Agent 能用的工具，這也是最小權限的應用。
 

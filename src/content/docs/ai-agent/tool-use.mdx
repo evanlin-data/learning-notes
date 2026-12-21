@@ -95,6 +95,20 @@ resp2 = client.messages.create(model=MODEL, max_tokens=4000, tools=tools, messag
 print(next(b.text for b in resp2.content if b.type == "text"))
 ```
 
+:::tip[動手跑]
+```bash
+python s4_tool.py
+```
+你會看到 AI 先決定用工具、你的程式幫它查、最後它根據查到的數字回答：
+
+```text
+stop_reason: tool_use
+AI 想呼叫: get_campaign_metrics {'campaign_id': 'CP2026_09'}
+CP2026_09 的淨營收是 560,000 美元（營收 1,250,000 − 退款 690,000）。
+```
+第一行的 `tool_use` 代表 AI 沒有直接回答，而是先請你幫它查資料。最後的數字來自 `FAKE_DB`，不是 AI 自己編的。
+:::
+
 ## 寫好工具說明的五個原則
 
 AI 是看說明書挑工具的，說明書寫得好不好，直接決定它會不會用錯。

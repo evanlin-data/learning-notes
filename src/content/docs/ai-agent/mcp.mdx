@@ -98,6 +98,22 @@ mcp dev campaign_server.py
 
 瀏覽器會打開一個測試介面，你可以直接點選工具、填參數、看回傳結果，不用經過 AI。**先在這裡確定工具本身是對的，再接上 AI。** 不然 AI 答錯時，你分不清是工具的問題還是 AI 的問題。
 
+:::tip[動手跑]
+在 `ai-agent-lab` 裡執行（`campaign_server.py`、`db_tools.py`、`campaign_demo.db` 要在同一個資料夾）：
+
+```bash
+mcp dev campaign_server.py
+```
+第一次會透過 `npx` 下載 Inspector，需要電腦有 Node.js（建置這個網站時已經裝過了）。瀏覽器打開後：
+
+1. 按 **Connect** 連上你的 server。
+2. 到 **Tools** 分頁按 **List Tools**，應該看到 `get_schema` 和 `run_sql`，說明文字就是你寫的 docstring。
+3. 點 `run_sql`，在 `query` 填 `SELECT * FROM campaigns`，按 **Run Tool**，會回傳三個活動。
+4. 再到 **Resources**、**Prompts** 分頁，看看 `metric-definitions` 和 `weekly_report`。
+
+測完回到終端機按 <kbd>Ctrl</kbd>+<kbd>C</kbd> 結束。
+:::
+
 ### 方式二：接上 Claude Code
 
 ```bash
@@ -106,6 +122,16 @@ claude mcp add campaign-tools -- /完整路徑/ai-agent-lab/.venv/bin/python /�
 ```
 
 之後在 Claude Code 裡問「三個活動哪個 ROI 最高？」，它就會呼叫你的工具。用 `claude mcp list` 可以看到目前接了哪些 server。
+
+:::tip[動手跑]
+不知道完整路徑的話，在 `ai-agent-lab` 的終端機輸入 `pwd`，把印出來的路徑換掉上面的 `/完整路徑/ai-agent-lab`。加好之後：
+
+```bash
+claude mcp list          # 應該看到 campaign-tools，狀態是 connected
+claude                   # 進入 Claude Code
+```
+在 Claude Code 裡問「三個活動哪個 ROI 最高？」。它第一次要用你的工具時會先問你同不同意，同意後就會看到它呼叫 `get_schema`、`run_sql`，答案應該是 LD2026_10 最高（約 69 倍）。
+:::
 
 ### 方式三：接上 Claude Desktop
 

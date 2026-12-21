@@ -97,6 +97,23 @@ with open(f"eval_{time.strftime('%m%d_%H%M')}.json", "w", encoding="utf-8") as f
     json.dump(rows, f, ensure_ascii=False, indent=2)
 ```
 
+:::tip[動手跑]
+需要第 5 站加強版的 `s5_agent.py`、`db_tools.py` 和 `campaign_demo.db`。
+
+```bash
+python s13_eval.py
+```
+```text
+PASS CP2026_09 的總營收是多少美元？
+PASS CB2026_08 有多少不重複的參與者？
+PASS LD2026_10 的總活動成本是多少？
+PASS 十一月活動的總營收是多少？
+
+通過 4/4，平均 2.8 步
+```
+正解分別是 957,172.4 美元、150 人、6,397.03 美元，以及「找不到」。資料夾裡會多一個 `eval_月日_時分.json`，是這次的成績單。之後每改一次 prompt 或工具，就再跑一次比較。
+:::
+
 每次跑完都存一份結果檔。改了 prompt 之後再跑一次，就能做出這樣的比較表：
 
 | 版本 | 通過率 | 平均步數 | 改了什麼 |
@@ -132,7 +149,31 @@ def judge(report, source_data):
         output_format=Verdict,
     )
     return resp.parsed_output
+
+
+if __name__ == "__main__":                      # 示範：評一份故意寫錯的報告
+    from db_tools import run_sql
+    data = run_sql("""SELECT campaign_id, ROUND(SUM(revenue_usd - refund_usd)) AS net_revenue,
+                             ROUND(SUM(promo_cost_usd)) AS cost
+                      FROM daily_metrics GROUP BY campaign_id""")
+    report = ("1. CB2026_08 淨營收最高，約 67.5 萬美元。\n"
+              "2. LD2026_10 的 ROI 高達 120 倍，表現最好。\n"
+              "3. 建議明年加碼抽獎活動。")
+    v = judge(report, data)
+    print(v.overall, "｜", v.reason)
+    print("有數字:", v.has_numbers, " 提到風險:", v.mentions_risk, " 沒亂編:", v.no_made_up_data)
 ```
+
+:::tip[動手跑]
+```bash
+python s13_judge.py
+```
+```text
+fail ｜ LD2026_10 的 ROI 實際約 69 倍，報告寫 120 倍是資料裡沒有的數字，也沒有提到任何風險。
+有數字: True  提到風險: False  沒亂編: False
+```
+示範的報告故意寫錯 ROI、又沒提風險，評審應該要判 fail。把第 2 點改成正確的「約 69 倍」、再加一句風險，看它會不會改判 pass。
+:::
 
 三個讓評審更可靠的技巧：
 

@@ -71,6 +71,24 @@ if __name__ == "__main__":                     # 直接執行時才跑；被 imp
               "\n".join(f"{i}. {r}" for i, r in enumerate(results, 1))))
 ```
 
+:::tip[動手跑]
+需要 `llm.py`（第 7 站）和 `s5_agent.py`（第 5 站加強版）在同一個資料夾。
+
+```bash
+python s8_plan.py
+```
+先印出計畫，接著每一步都會看到 Agent 的 `[第 n 步]` 紀錄，最後是報告：
+
+```text
+1. 查詢三個活動的營收、退款與淨營收（完成條件：取得三個活動的數字）
+2. 計算各活動的活動成本與 ROI（完成條件：……）
+3. 查詢各活動的不重複參與人數（完成條件：……）
+4. 找出表現最差的活動並分析原因（完成條件：……）
+……
+```
+這支程式會呼叫很多次 API，大約要跑 1～3 分鐘，花費約幾美分到十幾美分。
+:::
+
 這個做法有三個好處：計畫**看得到**（可以先印出來檢查）、每一步都**小而明確**（執行者比較不會出錯）、結構**固定**（比較好除錯和評估）。
 
 注意每一步交給執行者時，都要附上「整體任務」和「已完成的結果」。執行者每次都是新的對話，不給背景它就不知道前面做了什麼。
@@ -132,6 +150,21 @@ print(ask(f"根據以下各步驟結果，寫成給主管的回顧報告。\n任
           "\n".join(f"{n}. {x}" for n, x in enumerate(results, 1))))
 ```
 
+:::tip[動手跑]
+```bash
+python s8_replan.py
+```
+每做完一步，會多印一行規劃者的判斷：
+
+```text
+▶ 步驟 1：查詢三個活動的營收、退款與淨營收
+  檢查計畫：continue（數字齊全，後面的步驟仍然合理）
+▶ 步驟 2：計算各活動的 ROI
+  檢查計畫：revise（發現 LD2026_10 只有 20 天，改用日均比較）
+```
+看到 `revise` 時，後面的步驟會換成新的；看到 `finish` 就會提早結束。每一步多一次呼叫，所以會比 `s8_plan.py` 跑得久一點。
+:::
+
 `s8_plan.py` 最後一段放在 `if __name__ == "__main__":` 底下，所以 `s8_replan.py` import 它時，只會拿到 `Step` 和 `make_plan`，不會把整個流程跑一遍。
 
 
@@ -171,6 +204,28 @@ todo_tools = [
                       "required": ["index"]}},
 ]
 ```
+
+把待辦清單工具接上第 5 站的 Agent，做法跟[第 6 站](../code-execution/)加上 `run_python` 一樣：
+
+```python title="s8_todo.py"
+from s5_agent import run_agent, tools, TOOL_FUNCS
+import s5_agent
+from todo_tools import write_todos, check_todo, todo_tools
+
+tools.extend(todo_tools)
+TOOL_FUNCS.update({"write_todos": write_todos, "check_todo": check_todo})
+s5_agent.SYSTEM += "\n- 任務有三個步驟以上時，先用 write_todos 列出待辦，每完成一項就用 check_todo 打勾"
+
+print(run_agent("做一份三個活動的回顧：營收、成本效益、參與人數，並找出表現最差的活動。",
+                max_steps=20))
+```
+
+:::tip[動手跑]
+```bash
+python s8_todo.py
+```
+在 `[第 n 步]` 的紀錄裡，第一步通常就是 `write_todos`，列出它打算做的事；之後每查完一項就會看到一次 `check_todo`。任務比較大，所以把 `max_steps` 放寬到 20。
+:::
 
 為什麼這招有效？因為每次 `check_todo` 都會把「剩下的項目」放回對話最新的位置。Agent 跑了很多步之後，最近的內容最不容易被忽略，它就不會忘記還有事沒做。這也是一種 [context engineering](../memory-context/)。
 

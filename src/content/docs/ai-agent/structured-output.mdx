@@ -70,6 +70,18 @@ info = resp.parsed_output            # 已經是 CampaignInfo 物件，不用自
 print(info.campaign_type, info.main_kpi, info.has_cost)
 ```
 
+:::tip[動手跑]
+```bash
+python s3_parse.py
+```
+會印出一行，三個值分別是活動類型、主要指標、公司要不要負擔成本，例如：
+
+```text
+cashback 購物金使用率與營收成長 True
+```
+`campaign_type` 一定是你列出的五個值之一；`main_kpi` 是自由文字，每次措辭可能不同。
+:::
+
 `Literal[...]` 讓欄位只能是幾個固定值之一，分類任務特別好用：模型不會發明你沒列出的類別。
 
 ### 做法二：直接寫 JSON schema
@@ -109,6 +121,17 @@ resp = client.messages.create(
 text = next(b.text for b in resp.content if b.type == "text")
 print(json.loads(text))
 ```
+
+:::tip[動手跑]
+```bash
+python s3_schema.py
+```
+會印出一個 Python 字典，四個欄位一個不少，例如：
+
+```text
+{'campaign_type': 'discount', 'target_segment': '新會員', 'main_kpi': '首購轉換率', 'has_cost': True}
+```
+:::
 
 schema 有幾個規定：最外層要是 `object`、要寫 `required`，而且 `additionalProperties` 一定要是 `False`。有些 JSON schema 的功能不支援，例如數字的最大最小值，用了會收到 400 錯誤，細節見[官方文件](https://platform.claude.com/docs/en/build-with-claude/structured-outputs)。
 

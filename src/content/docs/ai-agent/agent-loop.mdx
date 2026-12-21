@@ -65,6 +65,16 @@ con.commit()
 print(f"建立完成：{len(rows)} 筆資料")
 ```
 
+:::tip[動手跑]
+```bash
+python make_demo_db.py
+```
+```text
+建立完成：3240 筆資料
+```
+資料夾裡會多一個 `campaign_demo.db`。之後每一站都用這個資料庫，想重來就再執行一次。
+:::
+
 ## 把資料庫工具獨立成一個檔案
 
 工具函式放在 `db_tools.py`，之後[第 9 站](../mcp/)的 MCP 會直接重複使用它。注意 `run_sql` 用的是**唯讀模式**開資料庫，而且只接受 SELECT——就算 AI 寫出 DELETE，也動不了資料。
@@ -99,6 +109,20 @@ def run_sql(query):
     finally:
         con.close()
 ```
+
+:::tip[動手跑]
+`db_tools.py` 是給 Agent 用的工具，本身不用執行。可以先在終端機試試看它會不會動：
+
+```bash
+python -c "from db_tools import run_sql; print(run_sql('SELECT campaign_id, name FROM campaigns'))"
+python -c "from db_tools import run_sql; print(run_sql('DELETE FROM campaigns'))"
+```
+```text
+{'columns': ['campaign_id', 'name'], 'rows': [('CB2026_08', 'August Cashback'), ('CP2026_09', 'September Coupon'), ('LD2026_10', 'October Lucky Draw')]}
+{'error': '只允許 SELECT / WITH 查詢'}
+```
+第二行證明就算有人想刪資料，工具也會擋下來。
+:::
 
 ## Agent 本體（約 50 行）
 
@@ -154,6 +178,21 @@ def run_agent(question, max_steps=10):
 if __name__ == "__main__":
     print(run_agent("三個活動裡哪個 ROI 最高？列出各自的淨營收、活動成本和 ROI。"))
 ```
+
+:::tip[動手跑]
+```bash
+python s5_agent.py
+```
+等十幾秒到一分鐘，你會看到它每一步做了什麼，最後是答案：
+
+```text
+[第 1 步] get_schema {}
+[第 2 步] run_sql {"query": "SELECT campaign_id, SUM(revenue_usd) AS revenue, SUM(refund_usd) ..."}
+LD2026_10 的 ROI 最高，約 69 倍；CB2026_08 約 33.6 倍；CP2026_09 約 7.5 倍。
+（後面附上它用的 SQL）
+```
+步數和 SQL 每次可能不一樣，但三個 ROI 應該都接近上面的數字：LD2026_10 約 69、CB2026_08 約 33.6、CP2026_09 約 7.5。數字差很多的話，看看它的 SQL 是不是算錯口徑。
+:::
 
 跑起來時，你會在終端機看到它一步一步「自己」決定：先看 schema，再寫 SQL，SQL 錯了會看錯誤訊息自己改，最後才寫結論。這就是 Agent。
 
@@ -253,6 +292,21 @@ if __name__ == "__main__":
     for t in TRACE:                                    # 印出每一步的軌跡
         print(t)
 ```
+
+:::tip[動手跑]
+把 `s5_agent.py` 換成加強版、存檔，再執行一次：
+
+```bash
+python s5_agent.py
+```
+答案跟剛才差不多，最後會多印出幾行軌跡，每一行是一次工具呼叫：
+
+```text
+{'step': 1, 'tool': 'get_schema', 'input': {}, 'ok': True, 'sec': 2.1}
+{'step': 2, 'tool': 'run_sql', 'input': {'query': 'SELECT ...'}, 'ok': True, 'sec': 3.4}
+```
+`ok` 是 `False` 的那一步，代表工具出錯了，接下來看它怎麼自己修正。
+:::
 
 三個重點：**工具錯誤交回給 AI**、**兩道安全閥（步數和 token）**、**記下每一步的軌跡**。`run_agent` 的用法不變，跑完之後從 `TRACE` 讀出每一步。軌跡（trace）是之後[第 13 站](../evals/)評估和[第 14 站](../safety-cost/)算成本的原料。
 
