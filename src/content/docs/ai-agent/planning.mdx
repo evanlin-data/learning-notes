@@ -54,20 +54,21 @@ def make_plan(task):
     )
     return resp.parsed_output.steps
 
-task = "做一份三個活動的回顧：營收、成本效益、參與人數，找出表現最差的活動並提出兩個改善建議。"
-steps = make_plan(task)
-for i, s in enumerate(steps, 1):
-    print(f"{i}. {s.goal}（完成條件：{s.done_when}）")
+if __name__ == "__main__":                     # 直接執行時才跑；被 import 時只提供函式
+    task = "做一份三個活動的回顧：營收、成本效益、參與人數，找出表現最差的活動並提出兩個改善建議。"
+    steps = make_plan(task)
+    for i, s in enumerate(steps, 1):
+        print(f"{i}. {s.goal}（完成條件：{s.done_when}）")
 
-results = []
-for i, s in enumerate(steps, 1):
-    context = "\n".join(f"步驟 {j} 結果：{r}" for j, r in enumerate(results, 1))
-    answer = run_agent(f"整體任務：{task}\n已完成：\n{context}\n\n"
-                       f"現在只做這一步：{s.goal}\n完成條件：{s.done_when}")
-    results.append(answer)
+    results = []
+    for i, s in enumerate(steps, 1):
+        context = "\n".join(f"步驟 {j} 結果：{r}" for j, r in enumerate(results, 1))
+        answer = run_agent(f"整體任務：{task}\n已完成：\n{context}\n\n"
+                           f"現在只做這一步：{s.goal}\n完成條件：{s.done_when}")
+        results.append(answer)
 
-print(ask(f"根據以下各步驟結果，寫成給主管的回顧報告。\n任務：{task}\n" +
-          "\n".join(f"{i}. {r}" for i, r in enumerate(results, 1))))
+    print(ask(f"根據以下各步驟結果，寫成給主管的回顧報告。\n任務：{task}\n" +
+              "\n".join(f"{i}. {r}" for i, r in enumerate(results, 1))))
 ```
 
 這個做法有三個好處：計畫**看得到**（可以先印出來檢查）、每一步都**小而明確**（執行者比較不會出錯）、結構**固定**（比較好除錯和評估）。
@@ -80,13 +81,19 @@ print(ask(f"根據以下各步驟結果，寫成給主管的回顧報告。\n任
 
 在每一步之後，讓規劃者看一下結果，決定計畫要不要調整：
 
-```python title="s8_replan.py（片段）"
+```python title="s8_replan.py"
 from typing import Literal
+from pydantic import BaseModel
+from llm import client, MODEL, ask
+from s5_agent import run_agent
+from s8_plan import Step, make_plan             # 沿用 s8_plan.py 的計畫格式和規劃者
+
 
 class Review(BaseModel):
     decision: Literal["continue", "revise", "finish"]
     reason: str
     new_steps: list[Step]          # decision 是 revise 時，用來取代剩下的步驟
+
 
 def review_plan(task, done, remaining):
     resp = client.messages.parse(
@@ -99,11 +106,34 @@ def review_plan(task, done, remaining):
     )
     return resp.parsed_output
 
-# 在執行迴圈裡，每做完一步：
-# r = review_plan(task, results, steps[i:])
-# if r.decision == "finish": break
-# if r.decision == "revise": steps = steps[:i] + r.new_steps
+
+task = "做一份三個活動的回顧：營收、成本效益、參與人數，找出表現最差的活動並提出兩個改善建議。"
+steps = make_plan(task)
+results = []
+MAX_STEPS = 8                                   # 安全閥：計畫一直改也不會無限跑下去
+
+i = 0
+while i < len(steps) and i < MAX_STEPS:
+    s = steps[i]
+    print(f"\n▶ 步驟 {i + 1}：{s.goal}")
+    context = "\n".join(f"步驟 {j} 結果：{r}" for j, r in enumerate(results, 1))
+    results.append(run_agent(f"整體任務：{task}\n已完成：\n{context}\n\n"
+                             f"現在只做這一步：{s.goal}\n完成條件：{s.done_when}"))
+    i += 1
+
+    r = review_plan(task, results, steps[i:])   # 每做完一步，檢查剩下的計畫
+    print(f"  檢查計畫：{r.decision}（{r.reason}）")
+    if r.decision == "finish":
+        break
+    if r.decision == "revise":
+        steps = steps[:i] + r.new_steps
+
+print(ask(f"根據以下各步驟結果，寫成給主管的回顧報告。\n任務：{task}\n" +
+          "\n".join(f"{n}. {x}" for n, x in enumerate(results, 1))))
 ```
+
+`s8_plan.py` 最後一段放在 `if __name__ == "__main__":` 底下，所以 `s8_replan.py` import 它時，只會拿到 `Step` 和 `make_plan`，不會把整個流程跑一遍。
+
 
 重新規劃讓 Agent 更有彈性，代價是每一步多一次呼叫。記得設定**步數上限**，避免它一直改計畫、永遠做不完。
 
@@ -147,6 +177,8 @@ todo_tools = [
 ## 讓人先審核計畫
 
 規劃還有一個很實用的好處：**可以在花錢、花時間之前，先讓人看一眼計畫。**
+
+把下面幾行加進 `s8_plan.py`，放在「印出計畫」那個 `for` 迴圈後面（注意縮排要跟上面對齊）：
 
 ```python
 for i, s in enumerate(steps, 1):

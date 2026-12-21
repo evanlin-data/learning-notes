@@ -137,11 +137,17 @@ asyncio.run(main())
 剛才手寫的「主管分派」，在 SDK 裡只要定義 `agents`：
 
 ```python title="s16_sdk_agents.py"
-from claude_agent_sdk import AgentDefinition
+import asyncio
+from claude_agent_sdk import query, ClaudeAgentOptions, AgentDefinition, ResultMessage
 
 options = ClaudeAgentOptions(
     system_prompt="你是分析主管。大問題請拆開交給 analyst 子 Agent，收齊後整合成報告。",
-    mcp_servers={"campaign": {"command": "...", "args": ["..."]}},   # 同上
+    mcp_servers={
+        "campaign": {                                      # 和 s16_sdk.py 一樣，路徑換成你的
+            "command": "/完整路徑/ai-agent-lab/.venv/bin/python",
+            "args": ["/完整路徑/ai-agent-lab/campaign_server.py"],
+        }
+    },
     allowed_tools=["Agent", "mcp__campaign__get_schema", "mcp__campaign__run_sql"],
     agents={
         "analyst": AgentDefinition(
@@ -153,6 +159,15 @@ options = ClaudeAgentOptions(
     max_turns=20,
     max_budget_usd=1.00,
 )
+
+
+async def main():
+    async for message in query(prompt="比較三個活動的成效，找出最差的一個並說明原因。", options=options):
+        if isinstance(message, ResultMessage):
+            print(message.result)
+            print(f"花費 ${message.total_cost_usd:.4f}")
+
+asyncio.run(main())
 ```
 
 `description` 決定主管什麼時候會派工給它，跟工具說明、Skill 的 description 是同一個道理。`tools` 限制子 Agent 能用的工具，這也是最小權限的應用。

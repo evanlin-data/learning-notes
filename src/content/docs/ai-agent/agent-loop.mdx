@@ -172,10 +172,37 @@ if __name__ == "__main__":
 
 ## 讓迴圈更耐用
 
-上面是最精簡的版本。實際使用時，通常還會加上這幾件事：
+上面是最精簡的版本。實際使用時，通常還會加上幾件事。下面是完整的加強版，**請把 `s5_agent.py` 的內容整個換成這一版**（之後第 6、7、8、13、14、15、16 站都會 import 這個檔案裡的 `run_agent`、`TRACE`、`call_tool`）：
 
-```python title="s5_agent.py（加強版的片段）"
+```python title="s5_agent.py（加強版，整個取代上面那版）"
+import json
 import time
+from dotenv import load_dotenv
+from anthropic import Anthropic
+from db_tools import get_schema, run_sql
+
+load_dotenv()
+client = Anthropic()
+MODEL = "claude-sonnet-5-5"
+
+TOOL_FUNCS = {"get_schema": get_schema, "run_sql": run_sql}
+tools = [
+    {"name": "get_schema",
+     "description": "取得活動資料庫的所有資料表與欄位。寫 SQL 之前一定先呼叫。",
+     "input_schema": {"type": "object", "properties": {}}},
+    {"name": "run_sql",
+     "description": "在 SQLite 活動資料庫執行唯讀 SELECT 查詢，回傳欄位與最多 50 列。",
+     "input_schema": {"type": "object",
+                      "properties": {"query": {"type": "string", "description": "SQLite 語法的 SELECT"}},
+                      "required": ["query"]}},
+]
+
+SYSTEM = """你是電商平台的數據分析 Agent。
+- 先用 get_schema 了解資料表，再寫 SQL
+- 所有數字都必須來自 run_sql 的結果，不可自行估算
+- 淨營收 = 營收 - 退款；ROI = (淨營收 - 活動成本) / 活動成本
+- 用繁體中文回答，最後附上你使用的 SQL"""
+
 
 def call_tool(name, args):
     """找不到工具或工具當掉時，把錯誤交回給 AI，而不是讓整個 Agent 停下來"""
@@ -210,6 +237,7 @@ def run_agent(question, max_steps=10, max_total_tokens=50_000):
         results = []
         for b in resp.content:
             if b.type == "tool_use":
+                print(f"[第 {step} 步] {b.name} {json.dumps(b.input, ensure_ascii=False)[:120]}")
                 out = call_tool(b.name, b.input)
                 TRACE.append({"step": step, "tool": b.name, "input": b.input,
                               "ok": "error" not in out, "sec": round(time.time() - t0, 1)})
@@ -218,6 +246,12 @@ def run_agent(question, max_steps=10, max_total_tokens=50_000):
                                 "is_error": "error" in out})
         messages.append({"role": "user", "content": results})
     return "超過步數上限，已停止。"
+
+
+if __name__ == "__main__":
+    print(run_agent("三個活動裡哪個 ROI 最高？列出各自的淨營收、活動成本和 ROI。"))
+    for t in TRACE:                                    # 印出每一步的軌跡
+        print(t)
 ```
 
 三個重點：**工具錯誤交回給 AI**、**兩道安全閥（步數和 token）**、**記下每一步的軌跡**。`run_agent` 的用法不變，跑完之後從 `TRACE` 讀出每一步。軌跡（trace）是之後[第 13 站](../evals/)評估和[第 14 站](../safety-cost/)算成本的原料。

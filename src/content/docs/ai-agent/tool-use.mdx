@@ -126,18 +126,19 @@ messages.append({"role": "user", "content": [{
 
 ## 控制 AI 什麼時候用工具
 
-預設情況下，AI 自己判斷要不要用工具（`tool_choice` 是 `auto`）。有時候你想強制它：
+預設情況下，AI 自己判斷要不要用工具（`tool_choice` 是 `auto`），大部分時候這就是最好的設定。如果想控制它，有兩個常用寫法：
 
 ```python
-# 一定要用某個工具（例如你只想要它抽取參數）
-tool_choice={"type": "tool", "name": "get_campaign_metrics"}
-
-# 一定要用工具，但讓它自己選哪一個
-tool_choice={"type": "any"}
-
-# 這一輪不准用工具
+# 這一輪不准用工具（例如最後一輪只想要它寫總結）
 tool_choice={"type": "none"}
+
+# 一次最多只呼叫一個工具
+tool_choice={"type": "auto", "disable_parallel_tool_use": True}
 ```
+
+:::caution[舊教學的「強制使用工具」]
+網路上常見 `tool_choice={"type": "tool", "name": ...}` 或 `{"type": "any"}`，用來強制 AI 一定要呼叫工具。新的模型（例如 `claude-sonnet-5-5`）**不支援這兩種寫法，會回傳 400 錯誤**。想讓它一定用某個工具，就在 system prompt 或問題裡明確說「請先用 get_campaign_metrics 查詢」；如果只是想拿到固定格式的資料，用[第 3 站](../structured-output/)的結構化輸出更適合。
+:::
 
 另外，AI 可能在**同一次回應裡要求好幾個工具**，例如同時查兩個活動。這時候 `resp.content` 會有好幾個 `tool_use` 區塊，你要全部執行，再把所有結果放在**同一則** user message 裡一起交回去。[下一站](../agent-loop/)的程式會處理這種情況。
 

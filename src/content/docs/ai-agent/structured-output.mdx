@@ -78,7 +78,12 @@ print(info.campaign_type, info.main_kpi, info.has_cost)
 
 ```python title="s3_schema.py"
 import json
-# 開頭的 import、client、MODEL 跟 s3_parse.py 一樣
+from dotenv import load_dotenv
+from anthropic import Anthropic
+
+load_dotenv()
+client = Anthropic()
+MODEL = "claude-sonnet-5-5"
 
 schema = {
     "type": "object",
@@ -141,10 +146,27 @@ client = Anthropic(
 
 ## 批次處理：一筆失敗不要拖垮全部
 
+真實資料一定不乾淨：有空白列、有亂填的內容。下面的清單除了 5 個正常活動，還故意混進兩筆「壞資料」，讓你親眼看到程式怎麼處理失敗。
+
 ```python title="s3_batch.py"
 import json
+from typing import Literal
+from pydantic import BaseModel
+from dotenv import load_dotenv
 import anthropic
-# CampaignInfo、client、MODEL 跟 s3_parse.py 一樣
+from anthropic import Anthropic
+
+load_dotenv()
+client = Anthropic()
+MODEL = "claude-sonnet-5-5"
+
+
+class CampaignInfo(BaseModel):
+    campaign_type: Literal["cashback", "coupon", "lucky_draw", "discount", "other"]
+    target_segment: str
+    main_kpi: str
+    has_cost: bool
+
 
 CAMPAIGNS = [
     "八月滿千送百，消費滿 1000 元回饋 100 元購物金",
@@ -152,33 +174,77 @@ CAMPAIGNS = [
     "十月抽獎，消費一筆就有一次抽 iPhone 的機會",
     "週三拿鐵第二杯半價",
     "沉睡會員回流，寄送 50 元折價券",
+    "",                                    # 壞資料 1：匯出時多了一行空白
+    "請問明天台北會下雨嗎？",                # 壞資料 2：根本不是活動描述
 ]
 
 ok, failed = [], []
 for text in CAMPAIGNS:
+    label = text or "（空白）"
     try:
         resp = client.messages.parse(
             model=MODEL, max_tokens=2000,
             output_config={"effort": "low"},
-            system="你是行銷分析師，根據活動描述判斷活動屬性。",
+            system="你是行銷分析師，根據活動描述判斷活動屬性。不是行銷活動的內容，類型填 other。",
             messages=[{"role": "user", "content": text}],
             output_format=CampaignInfo,
         )
-        if resp.stop_reason != "end_turn":           # 被切斷或拒答
-            failed.append({"campaign": text, "reason": resp.stop_reason})
-            continue
-        ok.append({"campaign": text, **resp.parsed_output.model_dump()})
-    except anthropic.APIStatusError as e:             # 重試之後還是失敗
-        failed.append({"campaign": text, "reason": f"{e.status_code} {e.request_id}"})
-    except anthropic.APIConnectionError:
-        failed.append({"campaign": text, "reason": "connection"})
+    except anthropic.APIStatusError as e:             # API 拒絕，或重試之後還是失敗
+        failed.append({"campaign": text, "reason": f"API 錯誤 {e.status_code}：{type(e).__name__}"})
+        print(f"✗ {label} → API 錯誤 {e.status_code}")
+        continue
+    except anthropic.APIConnectionError:              # 網路問題
+        failed.append({"campaign": text, "reason": "網路連線失敗"})
+        print(f"✗ {label} → 網路連線失敗")
+        continue
 
-with open("campaigns.json", "w", encoding="utf-8") as f:
+    if resp.stop_reason != "end_turn":                # 被切斷或拒答
+        failed.append({"campaign": text, "reason": f"stop_reason={resp.stop_reason}"})
+        print(f"✗ {label} → {resp.stop_reason}")
+        continue
+
+    info = resp.parsed_output
+    if info.campaign_type == "other":                 # 商業規則：判斷不出類型就交給人看
+        failed.append({"campaign": text, "reason": "判斷不出活動類型，需要人工確認"})
+        print(f"✗ {label} → 判斷不出活動類型")
+        continue
+
+    ok.append({"campaign": text, **info.model_dump()})
+    print(f"✓ {label} → {info.campaign_type}")
+
+with open("campaigns.json", "w", encoding="utf-8") as f:     # 成功的存起來
     json.dump(ok, f, ensure_ascii=False, indent=2)
-print(f"成功 {len(ok)} 筆，失敗 {len(failed)} 筆：{failed}")
+with open("failed.json", "w", encoding="utf-8") as f:        # 失敗的記下原因
+    json.dump(failed, f, ensure_ascii=False, indent=2)
+print(f"\n成功 {len(ok)} 筆 → campaigns.json；失敗 {len(failed)} 筆 → failed.json")
 ```
 
-這個「成功的存起來、失敗的記下原因」的模式，在資料工程裡叫做**死信佇列**（dead letter queue）的概念。失敗的那幾筆之後可以單獨重跑，不用整批重來。
+:::tip[動手跑]
+```bash
+python s3_batch.py
+```
+大約二十秒後，你會看到每一筆的處理結果，最後一行是總結：
+
+```text
+✓ 八月滿千送百，消費滿 1000 元回饋 100 元購物金 → cashback
+✓ 九月新會員首購 85 折 → discount
+✓ 十月抽獎，消費一筆就有一次抽 iPhone 的機會 → lucky_draw
+✓ 週三拿鐵第二杯半價 → discount
+✓ 沉睡會員回流，寄送 50 元折價券 → coupon
+✗ （空白） → API 錯誤 400
+✗ 請問明天台北會下雨嗎？ → 判斷不出活動類型
+
+成功 5 筆 → campaigns.json；失敗 2 筆 → failed.json
+```
+活動類型的判斷可能和上面略有不同。重點是：**兩筆壞資料都沒有讓程式當掉**，其他 5 筆照樣完成。打開資料夾裡的 `failed.json`，可以看到每一筆失敗的原因。
+:::
+
+兩筆壞資料剛好代表兩種失敗：
+
+- **空白那筆**是 API 層的錯誤。送出空白內容，API 直接回 400（`BadRequestError`）。這屬於「你的錯」，重試幾次都一樣，所以記下來、跳過。
+- **天氣那筆**是商業規則的失敗。API 正常回應了，格式也對，但內容不是我們要的。這種要靠你自己寫規則把關。
+
+這個「成功的存起來、失敗的記下原因」的模式，在資料工程裡叫做**死信佇列**（dead letter queue）的概念。失敗的那幾筆之後可以修正資料再單獨重跑，不用整批重來。實務上，`failed.json` 就是每天要有人看一眼的清單。
 
 :::tip[大量資料可以用 Batch API]
 如果一次要處理幾千筆、而且不急著馬上拿到結果，可以用官方的 [Message Batches API](https://platform.claude.com/docs/en/build-with-claude/batch-processing)：把所有請求一次送出，通常一天內處理完，費用是一般呼叫的一半。
