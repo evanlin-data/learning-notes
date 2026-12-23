@@ -92,7 +92,8 @@ messages.append({"role": "user", "content": [{
 
 # ⑥ 第二次呼叫：AI 根據數據寫回答
 resp2 = client.messages.create(model=MODEL, max_tokens=4000, tools=tools, messages=messages)
-print(next(b.text for b in resp2.content if b.type == "text"))
+answer = "".join(b.text for b in resp2.content if b.type == "text")
+print(answer or f"（AI 還想再用工具，stop_reason={resp2.stop_reason}）")
 ```
 
 :::tip[動手跑]
@@ -125,16 +126,35 @@ AI 是看說明書挑工具的，說明書寫得好不好，直接決定它會�
 
 工具一定會出錯：查不到資料、參數格式錯、資料庫連不上。**不要讓程式當掉，把錯誤訊息當成結果交回給 AI。** AI 看到錯誤後，常常會自己修正，例如換一個正確的活動代碼再試一次。
 
-`tool_result` 可以加上 `is_error` 標記，讓 AI 更清楚這是一次失敗：
+其實 `s4_tool.py` 已經這樣做了：`get_campaign_metrics` 找不到活動時，不會讓程式當掉，而是回傳 `{"error": "找不到活動…，可用的有…"}`，這段文字會照常放進 `tool_result` 交給 AI。
+
+想讓 AI 更清楚「這次是失敗」，可以在 `tool_result` 加上 `is_error` 標記。做法是把 `s4_tool.py` 第 ⑤ 步的 `tool_result` 改成下面這樣（多了最後一行）：
 
 ```python
 messages.append({"role": "user", "content": [{
     "type": "tool_result",
     "tool_use_id": tool_call.id,
-    "content": "找不到活動 XX2026_01，可用的有 CB2026_08、CP2026_09",
-    "is_error": True,
+    "content": json.dumps(result, ensure_ascii=False),
+    "is_error": "error" in result,               # 工具回傳 error 時標記為失敗
 }]})
 ```
+
+:::tip[動手跑]
+把 `s4_tool.py` 的問題改成一個不存在的活動，再執行一次：
+
+```python
+messages = [{"role": "user", "content": "CB2026_12 的淨營收是多少？"}]
+```
+```bash
+python s4_tool.py
+```
+```text
+stop_reason: tool_use
+AI 想呼叫: get_campaign_metrics {'campaign_id': 'CB2026_12'}
+找不到 CB2026_12 這個活動。目前可查詢的有 CB2026_08 和 CP2026_09，請問要查哪一個？
+```
+程式沒有當掉，AI 讀了錯誤訊息，還告訴使用者可以查哪些。試完記得把問題改回 `CP2026_09`。
+:::
 
 錯誤訊息寫得越具體越好：「找不到」不如「找不到，可用的有這些」，後者讓 AI 能自己修正。
 
@@ -169,34 +189,101 @@ tool_choice={"type": "auto", "disable_parallel_tool_use": True}
 
 ## 練習題
 
-**題 1.** 新增一個工具 `calc_roi(net_revenue, cost)`，回傳 ROI。寫出工具函式和給 AI 的說明書。
+**題 1.** 在 `s4_tool.py` 的基礎上，**再加一個**工具 `calc_roi(net_revenue, cost)` 來計算 ROI。原本的 `get_campaign_metrics` 保留，讓 AI 有兩個工具可以挑。
+
+做法：複製一份 `s4_tool.py`，存成 `s4_roi.py`。要改的地方有四個：
+1. 多寫一個 `calc_roi` 函式。
+2. 在 `tools` 清單裡多加一份 `calc_roi` 的說明書。
+3. 第 ③ 步不能再寫死呼叫 `get_campaign_metrics`，要看 AI 選了哪個工具就執行哪個。
+4. 把問題改成只需要算 ROI 的：「淨營收 56 萬美元、活動成本 5.8 萬美元，ROI 是多少？」
 
 <details>
 <summary>參考解答</summary>
 
-```python
-def calc_roi(net_revenue, cost):
+```python title="s4_roi.py"
+import json
+from dotenv import load_dotenv
+from anthropic import Anthropic
+
+load_dotenv()
+client = Anthropic()
+MODEL = "claude-sonnet-5-5"
+
+FAKE_DB = {
+    "CB2026_08": {"revenue_usd": 980000, "refund_usd": 410000, "promo_cost_usd": 21000},
+    "CP2026_09": {"revenue_usd": 1250000, "refund_usd": 690000, "promo_cost_usd": 58000},
+}
+
+def get_campaign_metrics(campaign_id):
+    if campaign_id not in FAKE_DB:
+        return {"error": f"找不到活動 {campaign_id}，可用的有 {list(FAKE_DB)}"}
+    return FAKE_DB[campaign_id]
+
+def calc_roi(net_revenue, cost):                     # ① 新的工具
     if cost == 0:
         return {"error": "活動成本為 0，無法計算 ROI"}
     return {"roi": round((net_revenue - cost) / cost, 4)}
 
-tools.append({
-    "name": "calc_roi",
-    "description": "計算活動 ROI = (淨營收 - 活動成本) / 活動成本。"
-                   "淨營收請先用 get_campaign_metrics 查出營收與退款後相減。"
-                   "回傳小數，例如 0.25 代表 25%。",
-    "input_schema": {
-        "type": "object",
-        "properties": {
-            "net_revenue": {"type": "number", "description": "淨營收（美元）"},
-            "cost": {"type": "number", "description": "活動成本（美元）"},
+TOOL_FUNCS = {"get_campaign_metrics": get_campaign_metrics, "calc_roi": calc_roi}
+
+tools = [
+    {
+        "name": "get_campaign_metrics",
+        "description": "查詢單一活動期間的營收、退款與活動成本（美元）。"
+                       "當使用者問到某個活動的成效、營收或成本時使用。",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "campaign_id": {"type": "string", "description": "活動代碼，例如 CB2026_08"}
+            },
+            "required": ["campaign_id"],
         },
-        "required": ["net_revenue", "cost"],
     },
-})
+    {                                                 # ② 新工具的說明書
+        "name": "calc_roi",
+        "description": "計算活動 ROI = (淨營收 - 活動成本) / 活動成本。"
+                       "已經知道淨營收和活動成本時使用。回傳小數，例如 0.25 代表 25%。",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "net_revenue": {"type": "number", "description": "淨營收（美元）"},
+                "cost": {"type": "number", "description": "活動成本（美元）"},
+            },
+            "required": ["net_revenue", "cost"],
+        },
+    },
+]
+
+messages = [{"role": "user", "content": "淨營收 56 萬美元、活動成本 5.8 萬美元，ROI 是多少？"}]  # ④
+
+resp = client.messages.create(model=MODEL, max_tokens=4000, tools=tools, messages=messages)
+tool_call = next(b for b in resp.content if b.type == "tool_use")
+print("AI 想呼叫:", tool_call.name, tool_call.input)
+
+result = TOOL_FUNCS[tool_call.name](**tool_call.input)   # ③ AI 選哪個就執行哪個
+
+messages.append({"role": "assistant", "content": resp.content})
+messages.append({"role": "user", "content": [{
+    "type": "tool_result",
+    "tool_use_id": tool_call.id,
+    "content": json.dumps(result, ensure_ascii=False),
+}]})
+
+resp2 = client.messages.create(model=MODEL, max_tokens=4000, tools=tools, messages=messages)
+answer = "".join(b.text for b in resp2.content if b.type == "text")
+print(answer or f"（AI 還想再用工具，stop_reason={resp2.stop_reason}）")
 ```
 
-接著問「CP2026_09 的 ROI 是多少？」，你會發現它要先查數據、再算 ROI，需要呼叫**兩次**工具，但 `s4_tool.py` 只處理一次就卡住了。這就是下一站要解決的問題。
+執行 `python s4_roi.py`：
+
+```text
+AI 想呼叫: calc_roi {'net_revenue': 560000, 'cost': 58000}
+ROI 約為 8.66，也就是 866%：每投入 1 美元活動成本，扣掉成本後還賺回約 8.66 美元。
+```
+
+AI 自己判斷這題不需要查資料庫，直接挑了 `calc_roi`。
+
+**再試一題**：把問題改成「CP2026_09 的 ROI 是多少？」。這次 AI 要先用 `get_campaign_metrics` 查數字、再用 `calc_roi` 算，需要**兩輪**工具。但 `s4_roi.py` 只處理一輪，所以最後會印出「（AI 還想再用工具，stop_reason=tool_use）」。這就是[下一站](../agent-loop/)要解決的問題：用迴圈讓 AI 想用幾次工具就用幾次。
 
 </details>
 
