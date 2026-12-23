@@ -190,6 +190,8 @@ MCP server 會在你的電腦上執行程式、存取你的資料。只安裝你
 
 **題 1.** 新增一個工具 `campaign_summary(campaign_id)`，一次回傳該活動的營收、退款、淨營收、活動成本、ROI 和參與人數。為什麼要多做這個工具，而不是讓 AI 每次用 `run_sql` 自己算？
 
+提示：直接加進 `campaign_server.py`，放在 `if __name__ == "__main__":` 上面。存檔後重新執行 `mcp dev campaign_server.py`，在 Inspector 的 Tools 分頁就會多一個工具（Claude Desktop 要整個重開才會看到）。
+
 <details>
 <summary>參考解答</summary>
 

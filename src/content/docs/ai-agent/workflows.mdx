@@ -17,7 +17,7 @@ import Diagram from '../../../components/Diagram.astro';
 
 ## Workflow 和 Agent 的差別
 
-上一站的 Agent 每一步都由 AI 自己決定。Workflow 則是**你事先把步驟寫好**，AI 只負責其中幾個步驟裡的工作，例如寫摘要、做分類。
+[第 5 站](../agent-loop/)的 Agent 每一步都由 AI 自己決定。Workflow 則是**你事先把步驟寫好**，AI 只負責其中幾個步驟裡的工作，例如寫摘要、做分類。
 
 |  | Workflow（固定流程） | Agent（自主決策） |
 |---|---|---|
@@ -288,13 +288,20 @@ python s7_review.py
 <details>
 <summary>參考解答</summary>
 
-用程式判斷。ROI 是不是負的是很明確的計算，程式做一定對，AI 做可能錯：
+用程式判斷。ROI 是不是負的是很明確的計算，程式做一定對，AI 做可能錯。
+
+把 `s7_chain.py` 最後一行 `print(ask(...))` 換成下面這段：
 
 ```python
+conclusion = ask(f"把下面的摘要濃縮成一句給主管看的結論：\n{summary}")
+
+# 用程式判斷有沒有虧損：每一列是 (campaign_id, net_revenue, cost, users)
 losing = [r[0] for r in data["rows"] if r[1] < r[2]]   # 淨營收 < 成本
 prefix = "⚠️ 有活動虧損：" + "、".join(losing) + "\n" if losing else ""
-print(prefix + summary)
+print(prefix + conclusion)
 ```
+
+示範資料裡三個活動都有賺錢，所以不會出現警告。想看到效果，可以暫時把條件改成 `r[1] < r[2] * 50`（假裝成本變成 50 倍），再跑一次。
 
 </details>
 

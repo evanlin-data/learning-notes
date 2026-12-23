@@ -326,7 +326,7 @@ python s5_agent.py
 
 ## 何時該用 Agent
 
-Agent 很有彈性，但比較貴、比較慢、結果比較不穩定。一個簡單的判斷：**如果你能事先畫出步驟的流程圖，就不需要 Agent。**[下一站](../workflows/)會教你幾種「不用 Agent 也能做得很好」的固定流程模式，以及怎麼在兩者之間做選擇。
+Agent 很有彈性，但比較貴、比較慢、結果比較不穩定。一個簡單的判斷：**如果你能事先畫出步驟的流程圖，就不需要 Agent。**[第 7 站](../workflows/)會教你幾種「不用 Agent 也能做得很好」的固定流程模式，以及怎麼在兩者之間做選擇。
 
 ## 常見錯誤
 
@@ -338,12 +338,27 @@ Agent 很有彈性，但比較貴、比較慢、結果比較不穩定。一個�
 
 ## 練習題
 
+練習題都**另開新檔**，用 `import` 借用 `s5_agent.py` 裡的東西，不要直接改 `s5_agent.py`。因為後面好幾站都會 import 它，改壞了會影響後面的練習。這也是[第 6 站](../code-execution/)加新工具時用的做法。
+
 **題 1.** 新增一個工具 `list_campaigns()`，回傳所有活動的代碼、名稱和期間。想想看：有了這個工具，Agent 回答「哪個活動最划算」時，步驟會有什麼不同？
+
+提示：新增 `s5_list.py`，先用原本的工具問一次、記下用了哪些工具，再加上 `list_campaigns` 問第二次，比較兩次的路徑。
 
 <details>
 <summary>參考解答</summary>
 
-```python
+```python title="s5_list.py"
+from s5_agent import run_agent, tools, TOOL_FUNCS, TRACE
+from db_tools import run_sql
+
+Q = "哪個活動最划算？"
+
+# 第一次：只有 get_schema 和 run_sql
+print("【沒有 list_campaigns】")
+run_agent(Q)
+before = [t["tool"] for t in TRACE]
+
+# 加上新工具：函式放進 TOOL_FUNCS，說明書放進 tools
 def list_campaigns():
     return run_sql("SELECT campaign_id, name, type, start_date, end_date FROM campaigns")
 
@@ -351,18 +366,63 @@ TOOL_FUNCS["list_campaigns"] = list_campaigns
 tools.append({"name": "list_campaigns",
               "description": "列出所有活動的代碼、名稱、類型與期間。不知道有哪些活動時先呼叫。",
               "input_schema": {"type": "object", "properties": {}}})
+
+# 第二次：同一個問題，多了一個工具可以用
+print("\n【有 list_campaigns】")
+answer = run_agent(Q)
+after = [t["tool"] for t in TRACE]
+
+print("\n之前：", " → ".join(before))
+print("之後：", " → ".join(after))
+print("\n", answer)
 ```
 
-有了它，Agent 可能會先列出活動、再針對每個活動查數字，而不是先看 schema 再自己寫 SQL。工具設計會改變 Agent 的路徑：**常用的查詢包成專用工具，Agent 就更快、更不容易出錯**；萬用的 `run_sql` 則留給沒預料到的問題。
+執行 `python s5_list.py`，最後會印出兩次的工具路徑，例如：
+
+```text
+之前： get_schema → run_sql → run_sql
+之後： list_campaigns → run_sql
+```
+
+有了它，Agent 通常會先列出活動、再查數字，而不是先看 schema 再自己摸索。工具設計會改變 Agent 的路徑：**常用的查詢包成專用工具，Agent 就更快、更不容易出錯**；萬用的 `run_sql` 則留給沒預料到的問題。實際路徑每次可能不同，多跑幾次看看。
 
 </details>
 
-**題 2.** 問 Agent「九月哪一天的營收最高？」，看 trace 數它用了幾步。接著在 system prompt 加上一句「daily_metrics 每列是一位用戶一天的資料，要先 GROUP BY date」，再問一次。步數有變少嗎？
+**題 2.** 問 Agent「九月哪一天的營收最高？」，看它用了幾步。接著在 system prompt 加上一句「daily_metrics 每列是一位用戶一天的資料，算每日數字要先 GROUP BY date」，再問一次。步數有變少嗎？
+
+提示：新增 `s5_grain.py`。`s5_agent.SYSTEM` 是一般的字串，可以在自己的檔案裡用 `+=` 加一句話，不用改 `s5_agent.py`。
 
 <details>
 <summary>參考解答</summary>
 
-通常會變少。第一次它可能要先查幾筆資料、才理解每列的意思；給了資料顆粒度的說明後，它可以直接寫對 SQL。這就是[第 10 站](../skills/) Skills 的價值：把「理解資料」的知識寫下來，讓 Agent 不用每次重新摸索。
+```python title="s5_grain.py"
+import s5_agent
+from s5_agent import run_agent, TRACE
+
+Q = "九月哪一天的營收最高？"
+
+def count_steps():
+    return len({t["step"] for t in TRACE})        # 同一步可能呼叫好幾個工具，只算步數
+
+print("【沒有說明資料顆粒度】")
+a1 = run_agent(Q)
+n1 = count_steps()
+
+s5_agent.SYSTEM += "\n- daily_metrics 每列是一位用戶一天的資料，算每日數字要先 GROUP BY date"
+
+print("\n【加上資料顆粒度說明】")
+a2 = run_agent(Q)
+n2 = count_steps()
+
+print(f"\n沒說明：{n1} 步\n{a1}")
+print(f"\n有說明：{n2} 步\n{a2}")
+```
+
+正確答案是 **9 月 28 日，約 45,330 美元**（自己用 SQL 驗證：`SELECT date, SUM(revenue_usd) FROM daily_metrics WHERE date LIKE '2026-09%' GROUP BY date ORDER BY 2 DESC LIMIT 1`）。
+
+加上說明後，步數通常會一樣或變少。沒說明時，它可能要先查幾筆原始資料，才理解每列代表什麼；甚至可能直接拿單一列的最大值，答出錯的日期。給了資料顆粒度的說明，它可以第一次就寫對 SQL。
+
+步數只差一兩步看起來不多，但重點是**答案變穩定了**。這就是[第 10 站](../skills/) Skills 的價值：把「理解資料」的知識寫下來，讓 Agent 不用每次重新摸索，也不容易誤解。
 
 </details>
 
@@ -383,6 +443,6 @@ tools.append({"name": "list_campaigns",
 		{ q: 'Agent 迴圈在什麼時候結束？', options: ['固定跑 3 輪', 'AI 不再要求用工具（stop_reason 不是 tool_use），或碰到步數、預算上限', '工具回傳錯誤的時候'], answer: 1, explain: '只要 AI 還想用工具就繼續；它說答完了、或碰到安全閥，迴圈就停。工具錯誤要交回給 AI，不是停止的理由。' },
 		{ q: 'run_sql 回傳 SQL 語法錯誤時，Agent 最理想的行為是？', options: ['整個程式停下來', '看到錯誤訊息後，自己修正 SQL 再試一次', '忽略錯誤直接回答'], answer: 1, explain: '這就是為什麼工具錯誤要當成結果交回去：Agent 能從錯誤中自己修正。' },
 		{ q: '為什麼 run_sql 要用唯讀模式打開資料庫？', options: ['唯讀比較快', '就算 AI 寫出 DELETE，也動不了資料', 'SQLite 規定的'], answer: 1, explain: '最小權限是最有效的安全設計。不要指望 prompt 能阻止 AI 做壞事，要讓它根本做不到。' },
-		{ q: '你的主管要每週一早上收到格式固定的活動週報。比較好的做法是？', options: ['做一個完全自主的 Agent，讓它自己決定每週要分析什麼', '先做固定流程（workflow）：固定的 SQL 撈數，再讓 AI 寫摘要', '每週一自己打開聊天介面手動問'], answer: 1, explain: '需求固定、格式固定，用 workflow 更穩定也更便宜。Agent 留給「路徑事先不知道」的問題，下一站會詳細比較。' },
+		{ q: '你的主管要每週一早上收到格式固定的活動週報。比較好的做法是？', options: ['做一個完全自主的 Agent，讓它自己決定每週要分析什麼', '先做固定流程（workflow）：固定的 SQL 撈數，再讓 AI 寫摘要', '每週一自己打開聊天介面手動問'], answer: 1, explain: '需求固定、格式固定，用 workflow 更穩定也更便宜。Agent 留給「路徑事先不知道」的問題，第 7 站會詳細比較。' },
 	]}
 />
