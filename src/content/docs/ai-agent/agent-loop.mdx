@@ -381,10 +381,15 @@ print("\n", answer)
 
 ```text
 之前： get_schema → run_sql → run_sql
-之後： list_campaigns → run_sql
+之後： get_schema → list_campaigns → run_sql → run_sql
 ```
 
-有了它，Agent 通常會先列出活動、再查數字，而不是先看 schema 再自己摸索。工具設計會改變 Agent 的路徑：**常用的查詢包成專用工具，Agent 就更快、更不容易出錯**；萬用的 `run_sql` 則留給沒預料到的問題。實際路徑每次可能不同，多跑幾次看看。
+你可能會發現：加了 `list_campaigns`，Agent **還是先呼叫 `get_schema`**，步數也沒變少。這是正常的，原因有兩個：
+
+1. **system prompt 叫它這樣做。** `s5_agent.py` 的 SYSTEM 寫了「先用 get_schema 了解資料表，再寫 SQL」，Agent 會照做。
+2. **`list_campaigns` 給的資訊不夠。** 它只列出活動名稱和期間，但要算「最划算」需要 `daily_metrics` 的營收、退款、成本欄位，這些只有 `get_schema` 看得到。
+
+所以 `list_campaigns` 在這題只是多看一眼活動清單，取代不了 `get_schema`。這就是這題想讓你看到的：**新工具要剛好涵蓋問題需要的資訊，才會改變 Agent 的路徑**。如果做成 `campaign_summary`，直接回傳每個活動的營收、成本和 ROI，Agent 通常一步就能回答，不用再看 schema 和寫 SQL。[第 9 站](../mcp/)的練習題就是做這個工具。
 
 </details>
 
