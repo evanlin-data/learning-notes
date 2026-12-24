@@ -42,12 +42,16 @@ import Diagram from '../../../components/Diagram.astro';
 2. 選右下角的 **Somewhere else**（使用 API key）。這份教學的程式都是從 `.env` 讀 key，這種做法在自己電腦、雲端、任何工具都通用。
 3. 填寫設定：
    - **Name**：寫用途加裝置，例如 `learning-notes-macbook`。以後有好幾把 key 時才分得出來，萬一外洩也知道要停用哪一把。
-   - **Expires**：建議 **30 或 90 天**。練習用不要選永不過期，到期再建一把新的就好，也比較安全。
+   - **Expires**：建議選 **30 days**，整個課程大約要 14 週，期間會過期幾次，到時再建一把新的就好。練習用不要選 Never（永不過期），比較安全。**過期後程式會出現 `401 invalid x-api-key` 錯誤**，看到它就是該換新 key 了。
    - **Linked account**：維持預設的自己即可。
 4. 按 **Create key**。
 
 :::caution[key 只會顯示一次]
 建立後畫面會顯示一串 `sk-ant-` 開頭的 key，**關掉視窗就再也看不到了**。請立刻複製，貼進下一步的 `.env`。忘了複製也沒關係，回 **Keys** 頁把那把停用、重新建一把就好。
+:::
+
+:::tip[之後突然出現 401 invalid x-api-key？]
+程式本來好好的，某天突然出現 `AuthenticationError: 401 invalid x-api-key`，通常是 key 過期了。回 Console 的 API keys 頁，看那把 key 的到期日；過期的 key 不能再啟用，照上面的步驟建一把新的，換掉 `.env` 裡 `ANTHROPIC_API_KEY=` 後面的值就好，程式不用改。
 :::
 
 :::tip[其他三個選項是什麼？]
