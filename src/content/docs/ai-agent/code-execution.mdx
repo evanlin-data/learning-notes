@@ -74,6 +74,18 @@ python s6_prepare.py
 
 接著寫工具：把 AI 寫的程式存成檔案，在 `sandbox/` 資料夾裡用另一個 Python 程序執行，限制時間，只把輸出的前幾千字交回去。
 
+`code_tools.py` 跟其他程式一樣放在 `ai-agent-lab` 底下，**不要放進 `sandbox/`**。`sandbox/` 只放資料和 AI 寫的程式，你自己寫的檔案都放外面：
+
+```text
+ai-agent-lab/
+├── s6_prepare.py
+├── code_tools.py        ← 放這裡
+├── s6_agent.py
+└── sandbox/             ← 只有 CSV、AI 寫的程式和它畫的圖
+    ├── campaigns.csv
+    └── daily_metrics.csv
+```
+
 ```python title="code_tools.py"
 import os, subprocess, sys, uuid
 from pathlib import Path
