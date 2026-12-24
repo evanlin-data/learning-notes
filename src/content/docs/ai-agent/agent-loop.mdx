@@ -393,9 +393,9 @@ print("\n", answer)
 
 </details>
 
-**題 2.** 問 Agent「九月哪一天的營收最高？」，看它用了幾步。接著在 system prompt 加上一句「daily_metrics 每列是一位用戶一天的資料，算每日數字要先 GROUP BY date」，再問一次。步數有變少嗎？
+**題 2.** 問 Agent「九月哪一天的營收最高？」，看它用了幾步、答得對不對。接著在 system prompt 加上一句「daily_metrics 每列是一位用戶一天的資料，算每日數字要先 GROUP BY date」，再問一次。這句話有幫助嗎？
 
-提示：新增 `s5_grain.py`。`s5_agent.SYSTEM` 是一般的字串，可以在自己的檔案裡用 `+=` 加一句話，不用改 `s5_agent.py`。
+提示：新增 `s5_grain.py`。`s5_agent.SYSTEM` 是一般的字串，可以在自己的檔案裡用 `+=` 加一句話，不用改 `s5_agent.py`。Agent 每次跑的路徑都可能不同，所以每種情況各跑 3 次再比較。
 
 <details>
 <summary>參考解答</summary>
@@ -405,29 +405,41 @@ import s5_agent
 from s5_agent import run_agent, TRACE
 
 Q = "九月哪一天的營收最高？"
+N = 3                                              # 每種情況跑幾次
 
-def count_steps():
-    return len({t["step"] for t in TRACE})        # 同一步可能呼叫好幾個工具，只算步數
+def trial(label):
+    steps, correct = [], 0
+    for i in range(N):
+        print(f"\n【{label}】第 {i + 1} 次")
+        answer = run_agent(Q)
+        steps.append(len({t["step"] for t in TRACE}))   # 同一步可能呼叫好幾個工具，只算步數
+        if "09-28" in answer or "9 月 28" in answer or "9/28" in answer:
+            correct += 1                               # 正確答案是 9 月 28 日
+    return steps, correct
 
-print("【沒有說明資料顆粒度】")
-a1 = run_agent(Q)
-n1 = count_steps()
-
+s1, c1 = trial("沒說明")
 s5_agent.SYSTEM += "\n- daily_metrics 每列是一位用戶一天的資料，算每日數字要先 GROUP BY date"
+s2, c2 = trial("有說明")
 
-print("\n【加上資料顆粒度說明】")
-a2 = run_agent(Q)
-n2 = count_steps()
+print(f"\n沒說明：步數 {s1}，答對 {c1}/{N} 次")
+print(f"有說明：步數 {s2}，答對 {c2}/{N} 次")
+```
 
-print(f"\n沒說明：{n1} 步\n{a1}")
-print(f"\n有說明：{n2} 步\n{a2}")
+執行 `python s5_grain.py`（會呼叫 6 次 Agent，約花 0.1 美元），最後印出類似：
+
+```text
+沒說明：步數 [2, 3, 2]，答對 3/3 次
+有說明：步數 [3, 2, 2]，答對 3/3 次
 ```
 
 正確答案是 **9 月 28 日，約 45,330 美元**（自己用 SQL 驗證：`SELECT date, SUM(revenue_usd) FROM daily_metrics WHERE date LIKE '2026-09%' GROUP BY date ORDER BY 2 DESC LIMIT 1`）。
 
-加上說明後，步數通常會一樣或變少。沒說明時，它可能要先查幾筆原始資料，才理解每列代表什麼；甚至可能直接拿單一列的最大值，答出錯的日期。給了資料顆粒度的說明，它可以第一次就寫對 SQL。
+你很可能會發現：**這句話幾乎沒差**。兩邊都答對，步數有時多一步、有時少一步。多出來的那一步通常是 Agent 自己決定多查一下「資料涵蓋哪些月份」，跟有沒有這句說明無關。
 
-步數只差一兩步看起來不多，但重點是**答案變穩定了**。這就是[第 10 站](../skills/) Skills 的價值：把「理解資料」的知識寫下來，讓 Agent 不用每次重新摸索，也不容易誤解。
+原因是現在的模型看到 `user_id`、`date` 這些欄位，自己就推得出「每列是一位用戶一天」，本來就會 GROUP BY。這題要學的有兩件事：
+
+1. **只跑一次不能下結論。** Agent 每次路徑都不同，步數差一步可能只是隨機。要比較改動有沒有用，就要多跑幾次、看答對率，這就是[第 13 站](../evals/)評估在做的事。
+2. **說明要寫 AI 推不出來的東西。** 「每列是什麼」它看欄位就猜得到，寫了沒差。真正有用的是商業規則，例如 `s5_agent.py` 裡的「淨營收 = 營收 - 退款」：沒寫的話，它不會知道你們公司算 ROI 要先扣退款。把這類知識寫下來，就是[第 10 站](../skills/) Skills 的用途。
 
 </details>
 
