@@ -238,7 +238,23 @@ python s6_server_tool.py
 <details>
 <summary>參考解答</summary>
 
-兩種都做得到：SQL 可以用視窗函數 `LAG()`，Python 可以用 `pct_change()`。Agent 選哪一個取決於 system prompt 的說明。比較兩種的 trace：哪一種步驟比較少、比較不容易錯？這種「同一件事有好幾種工具能做」的情況，就是要在工具說明裡寫清楚分工的原因。
+兩種都做得到：SQL 可以用視窗函數 `LAG()`，Python 可以用 `pct_change()`。正確答案是 **9/7（+86.60%）、9/10（+71.73%）、9/27（+42.99%）**。
+
+Agent 選哪一個取決於 system prompt 的說明。照原本的 SYSTEM，它通常會選 SQL，因為「簡單的查詢和彙總用 run_sql」，算前一天的成長率用 `LAG()` 一步就完成：
+
+```text
+[第 1 步] get_schema {}
+[第 2 步] run_sql {"query": "WITH d AS (SELECT date, SUM(revenue_usd) ...
+```
+
+接著在問題最後加一句「請用 Python 算」再跑一次，trace 會變成 `run_python`，用 pandas 的 `pct_change()` 算，答案一樣：
+
+```text
+[第 1 步] get_schema {}
+[第 2 步] run_python {"code": "import pandas as pd\ndf=pd.read_csv('daily_metrics.csv') ...
+```
+
+兩種步數一樣、答案一樣，代表這題用哪個都行。這種「同一件事有好幾種工具能做」的情況，就是要在工具說明裡寫清楚分工的原因。
 
 </details>
 
