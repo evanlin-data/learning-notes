@@ -140,7 +140,17 @@ claude                   # 進入 Claude Code
 
 ### 方式三：接上 Claude Desktop
 
-在 Claude Desktop 的設定中找到開發者設定，編輯 `claude_desktop_config.json`（Mac 在 `~/Library/Application Support/Claude/`），加入：
+Claude Desktop 也是一個 MCP Host，只要在它的設定檔裡登記你的 server，就能在對話裡使用你的工具。
+
+**步驟 1：查出完整路徑。** 在 `ai-agent-lab` 裡執行 `pwd`，會印出類似 `/Users/你的名字/Desktop/ai-agent-lab`，等一下會用到。
+
+**步驟 2：打開設定檔。** 點螢幕最上方選單列的 **Claude** → **Settings...**（不是對話視窗裡的設定），左邊選 **Developer**，按 **Edit Config**。它會在 Finder 裡標出 `claude_desktop_config.json`，用文字編輯器（例如 VS Code）打開。
+
+:::note
+這個檔案在 `~/Library/Application Support/Claude/`。家目錄裡的 `.claude` 資料夾是 Claude Code 用的，跟 Claude Desktop 無關，不要改錯地方。
+:::
+
+**步驟 3：加入你的 server。** 把內容換成下面這樣，兩個 `/完整路徑/ai-agent-lab` 換成步驟 1 印出來的路徑。如果檔案裡原本已經有 `mcpServers`，就把 `"campaign-tools": {...}` 這段加進去：
 
 ```json title="claude_desktop_config.json"
 {
@@ -153,7 +163,13 @@ claude                   # 進入 Claude Code
 }
 ```
 
-重新啟動 Claude Desktop，就能在對話裡看到你的工具。
+**步驟 4：重開 Claude Desktop。** 存檔後要**完全結束**再打開（選單列 **Claude** → **Quit Claude**，只關視窗不算）。打開後，對話輸入框右下角會出現工具圖示，點開應該看到 `get_schema` 和 `run_sql`。問它「哪個活動 ROI 最高？」，它會詢問你是否允許使用工具。
+
+看不到工具時，檢查 JSON 格式有沒有少逗號或括號、路徑是不是完整路徑。錯誤紀錄在 `~/Library/Logs/Claude/mcp-server-campaign-tools.log`。
+
+:::tip[也可以請 AI 幫你改]
+如果你有用 Claude Code，可以在 `ai-agent-lab` 裡請它：「幫我把 campaign_server.py 加進 Claude Desktop 的 MCP 設定」，它會幫你找路徑、改設定檔。但建議至少自己手動做一次，知道設定檔在哪、長什麼樣子，之後出問題才知道要檢查哪裡。
+:::
 
 ## 本機 server 和遠端 server
 
