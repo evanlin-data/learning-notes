@@ -90,16 +90,14 @@ MCP Python SDK 在 2026 年推出 2.x 版，原本的 `from mcp.server.fastmcp i
 
 ## 三種方式測試它
 
+三種方式由淺到深：先用 Inspector 確認工具本身沒問題，再接上 AI 實際對話。方式二、三都會用到 server 的完整路徑，先在 `ai-agent-lab` 的終端機執行 `pwd`，記下印出來的路徑（類似 `/Users/你的名字/Desktop/ai-agent-lab`），下面的 `/完整路徑/ai-agent-lab` 都換成它。
+
 ### 方式一：MCP Inspector（最適合除錯）
 
-```bash
-mcp dev campaign_server.py
-```
-
-瀏覽器會打開一個測試介面，你可以直接點選工具、填參數、看回傳結果，不用經過 AI。**先在這裡確定工具本身是對的，再接上 AI。** 不然 AI 答錯時，你分不清是工具的問題還是 AI 的問題。
+Inspector 是一個瀏覽器裡的測試介面，可以直接點選工具、填參數、看回傳結果，不用經過 AI。**先在這裡確定工具本身是對的，再接上 AI。** 不然 AI 答錯時，你分不清是工具的問題還是 AI 的問題。
 
 :::tip[動手跑]
-Inspector 需要電腦裝有 Node.js（第一次執行時會透過 `npx` 自動下載）。先在終端機執行 `node -v` 檢查：
+Inspector 需要 Node.js（第一次執行時會透過 `npx` 自動下載）。先在終端機執行 `node -v` 檢查：
 
 - 印出 `v22.x.x` 之類的版本號：已經裝好了，直接往下。
 - 出現 `command not found`：到 nodejs.org 下載標示 **LTS** 的版本，照預設選項安裝完，**關掉終端機重開**，再執行一次 `node -v` 確認。
@@ -109,7 +107,7 @@ Inspector 需要電腦裝有 Node.js（第一次執行時會透過 `npx` 自動�
 ```bash
 mcp dev campaign_server.py
 ```
-瀏覽器會自動打開 Inspector。接著：
+瀏覽器會自動打開 Inspector：
 
 1. 按 **Connect** 連上你的 server。
 2. 到 **Tools** 分頁按 **List Tools**，應該看到 `get_schema` 和 `run_sql`，說明文字就是你寫的 docstring。
@@ -121,16 +119,13 @@ mcp dev campaign_server.py
 
 ### 方式二：接上 Claude Code
 
+Claude Code 用一行指令登記 server：
+
 ```bash
-# 路徑請換成你電腦上的絕對路徑
 claude mcp add campaign-tools -- /完整路徑/ai-agent-lab/.venv/bin/python /完整路徑/ai-agent-lab/campaign_server.py
 ```
 
-之後在 Claude Code 裡問「三個活動哪個 ROI 最高？」，它就會呼叫你的工具。用 `claude mcp list` 可以看到目前接了哪些 server。
-
 :::tip[動手跑]
-不知道完整路徑的話，在 `ai-agent-lab` 的終端機輸入 `pwd`，把印出來的路徑換掉上面的 `/完整路徑/ai-agent-lab`。加好之後：
-
 ```bash
 claude mcp list          # 應該看到 campaign-tools，狀態是 connected
 claude                   # 進入 Claude Code
@@ -140,17 +135,13 @@ claude                   # 進入 Claude Code
 
 ### 方式三：接上 Claude Desktop
 
-Claude Desktop 也是一個 MCP Host，只要在它的設定檔裡登記你的 server，就能在對話裡使用你的工具。
+Claude Desktop 沒有指令可用，要自己編輯設定檔。
 
-**步驟 1：查出完整路徑。** 在 `ai-agent-lab` 裡執行 `pwd`，會印出類似 `/Users/你的名字/Desktop/ai-agent-lab`，等一下會用到。
+**步驟 1：打開設定檔。** 在 Claude Desktop 打開 **Settings**，左邊選 **Desktop app**，往下捲到 **Extensions**，按右邊的 **Manage**。在 **Local MCP servers** 區塊按 **Edit config**，它會在 Finder 裡標出 `claude_desktop_config.json`，用文字編輯器（例如 VS Code）打開。
 
-**步驟 2：打開設定檔。** 在 Claude Desktop 打開 **Settings**，左邊選 **Desktop app**，往下捲到 **Extensions**，按右邊的 **Manage**。在 **Local MCP servers** 區塊按 **Edit config**，它會在 Finder 裡標出 `claude_desktop_config.json`，用文字編輯器（例如 VS Code）打開。
+這個檔案在 `~/Library/Application Support/Claude/`（中文版 Finder 把 Library 顯示成「資源庫」）。家目錄裡的 `.claude` 資料夾是 Claude Code 用的，不要改錯地方。
 
-:::note
-這個檔案在 `~/Library/Application Support/Claude/`（中文版 Finder 會把 Library 顯示成「資源庫」，是同一個資料夾）。家目錄裡的 `.claude` 資料夾是 Claude Code 用的，跟 Claude Desktop 無關，不要改錯地方。
-:::
-
-**步驟 3：加入你的 server。** 先把整個檔案複製一份備份。檔案是空的或只有 `{}`，就把內容換成下面這樣；**如果裡面已經有其他設定，不要整個取代**，只要把 `"mcpServers"` 這段加進最外層的 `{ }` 裡（前一個設定後面記得補逗號）。已經有 `mcpServers` 的話，就只把 `"campaign-tools": {...}` 加進去。兩個 `/完整路徑/ai-agent-lab` 換成步驟 1 印出來的路徑：
+**步驟 2：加入你的 server。** 先把檔案複製一份備份。檔案是空的或只有 `{}`，就把內容換成下面這樣；**如果裡面已經有其他設定，不要整個取代**，只要把 `"mcpServers"` 這段加進最外層的 `{ }` 裡（前一個設定後面記得補逗號）。已經有 `mcpServers` 的話，就只把 `"campaign-tools": {...}` 加進去：
 
 ```json title="claude_desktop_config.json"
 {
@@ -163,12 +154,12 @@ Claude Desktop 也是一個 MCP Host，只要在它的設定檔裡登記你的 s
 }
 ```
 
-**步驟 4：重開 Claude Desktop。** 存檔後要**完全結束**再打開（選單列 **Claude** → **Quit Claude**，只關視窗不算）。打開後回到同一個 **Local MCP servers** 區塊，應該看到 `campaign-tools`；在對話裡點輸入框的工具選單，也會看到 `get_schema` 和 `run_sql`。問它「哪個活動 ROI 最高？」，它會詢問你是否允許使用工具。
+**步驟 3：重開並確認。** 存檔後要**完全結束**再打開（選單列 **Claude** → **Quit Claude**，只關視窗不算）。回到同一個 **Local MCP servers** 區塊，應該看到 `campaign-tools`。在對話裡問同一個問題，它一樣會先問你是否允許使用工具。
 
-看不到工具時，檢查 JSON 格式有沒有少逗號或括號、路徑是不是完整路徑。錯誤紀錄在 `~/Library/Logs/Claude/mcp-server-campaign-tools.log`。
+看不到工具的話，下面的「常見錯誤」列了最常見的原因。
 
-:::tip[也可以請 AI 幫你改]
-如果你有用 Claude Code，可以在 `ai-agent-lab` 裡請它：「幫我把 campaign_server.py 加進 Claude Desktop 的 MCP 設定」，它會幫你找路徑、改設定檔。但建議至少自己手動做一次，知道設定檔在哪、長什麼樣子，之後出問題才知道要檢查哪裡。
+:::tip[也可以請 AI 幫你設定]
+方式二、三的設定都可以交給 Claude Code：在 `ai-agent-lab` 裡打開 Claude Code，跟它說「幫我把 campaign_server.py 加進 Claude Code 的 MCP 設定」或「……加進 Claude Desktop 的 MCP 設定」，它會自己查路徑、執行指令或改設定檔。不過建議至少手動做一次，知道設定放在哪裡、長什麼樣子，之後工具沒出現時才知道要檢查什麼。
 :::
 
 ## 本機 server 和遠端 server
@@ -202,7 +193,8 @@ MCP server 會在你的電腦上執行程式、存取你的資料。只安裝你
 
 - **在 stdio server 裡用 `print()` 除錯。** stdio 模式下，標準輸出是 server 和 Host 溝通的管道，多印一行字就會讓通訊壞掉。除錯訊息請寫到檔案，或印到 `sys.stderr`。
 - **設定檔寫相對路徑。** Host 啟動 server 時的工作目錄不是你的專案資料夾，要寫絕對路徑。Python 也要指到虛擬環境裡的那一個。
-- **改了程式沒重新啟動。** Claude Desktop 要整個重開，server 才會載入新的程式。
+- **改了程式或設定沒重新啟動。** Claude Desktop 要整個重開，server 才會載入新的程式。
+- **設定檔的 JSON 格式錯誤。** 少一個逗號或括號，整個設定都不會生效。Claude Desktop 的錯誤紀錄在 `~/Library/Logs/Claude/`，`mcp-server-campaign-tools.log` 會寫出你的 server 為什麼啟動失敗。
 - **照抄舊版教學的 `FastMCP` 寫法。** 見上面的說明。
 - **docstring 寫太隨便。** docstring 就是工具說明，[第 4 站](../tool-use/)的五個原則一樣適用。
 - **一個 server 塞幾十個工具。** 工具越多，AI 越難挑對。按用途拆成幾個 server，需要時才接上。
