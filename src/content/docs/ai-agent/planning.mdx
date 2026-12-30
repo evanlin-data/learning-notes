@@ -167,7 +167,6 @@ python s8_replan.py
 
 `s8_plan.py` 最後一段放在 `if __name__ == "__main__":` 底下，所以 `s8_replan.py` import 它時，只會拿到 `Step` 和 `make_plan`，不會把整個流程跑一遍。
 
-
 重新規劃讓 Agent 更有彈性，代價是每一步多一次呼叫。記得設定**步數上限**，避免它一直改計畫、永遠做不完。
 
 ## 做法三：待辦清單工具

@@ -1,6 +1,6 @@
 ---
 title: LLM 與 Prompt：先認識大腦
-description: 理解 LLM 擅長什麼、會在哪裡出錯，token、context window 與 temperature，好 Prompt 的五個零件，以及範例、標籤、讓它先思考等進階技巧。
+description: 理解 LLM 擅長什麼、會在哪裡出錯，token、context window 與模型設定，好 Prompt 的五個零件，以及範例、標籤、讓它先思考等進階技巧。
 ---
 
 import Quiz from '../../../components/Quiz.astro';
@@ -41,7 +41,11 @@ LLM 讀寫文字的單位叫 **token**，大約是一個英文單字的一部分
 |---|---|---|
 | 模型大小 | 大模型比較聰明但比較貴、比較慢 | 先用中型模型做，答不好再換大的；簡單的分類工作可以用小模型 |
 | `max_tokens` | 這次回答最多能寫多長 | 太小會被切斷；夠用就好 |
-| `temperature` | 回答的隨機程度，0 最穩定 | 分析、分類、寫 SQL 用低的；腦力激盪用高一點 |
+| `effort` | 回答前要想多深 | 簡單的分類、翻譯用 `low`；需要推理的分析用預設。[第 2 站](../api/)會實際用到 |
+
+:::note[舊教學裡的 temperature]
+網路上的教學常說用 `temperature` 調整隨機程度、設成 0 最穩定。新的 Claude 模型已經不能調這個參數，送了會回傳 400 錯誤。想讓結果穩定，靠的是清楚的 prompt、範例，以及[第 3 站](../structured-output/)的結構化輸出。
+:::
 
 型號和價格會更新，以[官方文件](https://platform.claude.com/docs/en/about-claude/models/overview)為準。
 
@@ -205,8 +209,8 @@ LLM 讀寫文字的單位叫 **token**，大約是一個英文單字的一部分
 <Quiz
 	id="agent-s1"
 	questions={[
-		{ q: '你想讓 AI 告訴你「九月活動的總營收」，最可靠的做法是？', options: ['直接問它，它很聰明一定知道', '把數據給它，或給它能查資料庫的工具，讓它根據真實資料回答', '把 temperature 調高，讓它更有創意'], answer: 1, explain: 'LLM 不是資料庫，不知道你公司的數字。要嘛把資料放進 context，要嘛給它工具去查，後者就是第 4 站的 Tool Use。' },
-		{ q: '要讓分類結果穩定、每次都一樣，temperature 應該？', options: ['調高', '調低', '跟 temperature 無關'], answer: 1, explain: 'temperature 越低，輸出越穩定。分析、分類、寫 SQL 這類工作都用低的。' },
+		{ q: '你想讓 AI 告訴你「九月活動的總營收」，最可靠的做法是？', options: ['直接問它，它很聰明一定知道', '把數據給它，或給它能查資料庫的工具，讓它根據真實資料回答', '換一個更大、更聰明的模型'], answer: 1, explain: 'LLM 不是資料庫，不知道你公司的數字。要嘛把資料放進 context，要嘛給它工具去查，後者就是第 4 站的 Tool Use。' },
+		{ q: '要讓分類結果穩定、每次都一樣，最有效的做法是？', options: ['把 temperature 設成 0', '寫清楚每個類別的定義、給幾個範例，並用結構化輸出限定類別', '把 max_tokens 調高'], answer: 1, explain: '新模型已經不能調 temperature。穩定度來自清楚的指令和範例；第 3 站的結構化輸出還能保證只回傳你列出的類別。' },
 		{ q: '「整段對話都要遵守的規則和輸出格式」最適合放在哪裡？', options: ['System prompt', '每一則 user message 的最後面', '放在資料表格裡面'], answer: 0, explain: 'System prompt 像員工手冊，整段對話都適用。每次任務的內容才放 user message。' },
 		{ q: '為什麼建議用 <data> 這類標籤把資料包起來？', options: ['讓 token 比較少', '讓模型分清楚哪些是指令、哪些是資料', 'API 規定一定要用標籤'], answer: 1, explain: '標籤讓結構更清楚，也能降低資料裡的文字被當成指令執行的機會。' },
 	]}

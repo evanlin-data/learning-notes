@@ -22,7 +22,7 @@ import Checklist from '../../../components/Checklist.astro';
 
 ## 推薦資源
 
-- **[Claude 官方文件](https://docs.claude.com)**：API、tool use、Agent SDK 的第一手說明，型號名稱以這裡為準。
+- **[Claude 官方文件](https://platform.claude.com/docs)**：API、tool use、Agent SDK 的第一手說明，型號名稱以這裡為準。
 - **[Anthropic〈Building effective agents〉](https://www.anthropic.com/engineering/building-effective-agents)**：workflow 與 agent 的取捨，面試前必讀。
 - **[Anthropic courses](https://github.com/anthropics/courses)**：互動式 prompt engineering 與 tool use 教學。
 - **[MCP 官方網站](https://modelcontextprotocol.io)**：規格、Python SDK、官方 server 清單。
@@ -98,7 +98,7 @@ Agent 是會自己決定下一步、使用工具、一直做到目標完成的 A
 <details>
 <summary>3. 你怎麼知道你的 Agent 答得對？</summary>
 
-用評估集。我準備了 15 題以上的問題，每一題的正解都是我自己寫 SQL 算出來的，包含容易錯的陷阱題和資料裡沒有、應該說不知道的題目。每次修改 prompt 或工具後全部重跑，比較通過率、平均步數和花費。可以舉一個實際的例子：「加上資料顆粒度的說明後，通過率從 11/15 提升到 13/15。」
+用評估集。我準備了 15 題以上的問題，每一題的正解都是我自己寫 SQL 算出來的，包含容易錯的陷阱題和資料裡沒有、應該說不知道的題目。每次修改 prompt 或工具後全部重跑，比較通過率、平均步數和花費。可以舉一個實際的例子：「把淨營收和參與人數的口徑寫進 system prompt 後，通過率從 11/15 提升到 13/15。」
 
 </details>
 

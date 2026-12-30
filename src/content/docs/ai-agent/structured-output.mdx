@@ -33,7 +33,7 @@ Agent 和自動化流程裡，AI 的輸出幾乎都要交給下一段程式處�
 
 第一種在[第 1 站](../llm-prompt/)試過了。後兩種是 API 的「結構化輸出」（structured outputs）功能，模型在產生文字時就被限制只能寫出符合格式的 JSON，所以不用擔心解析失敗。
 
-### 做法一：用 Pydantic 定義格式（推薦）
+### 用 Pydantic 定義格式（推薦）
 
 Pydantic 是 Python 最常用的資料格式套件，你只要寫一個類別，列出每個欄位和型別。
 
@@ -84,7 +84,7 @@ cashback 購物金使用率與營收成長 True
 
 `Literal[...]` 讓欄位只能是幾個固定值之一，分類任務特別好用：模型不會發明你沒列出的類別。
 
-### 做法二：直接寫 JSON schema
+### 直接寫 JSON schema
 
 如果不想用 Pydantic，也可以直接把 JSON schema 放進 `output_config`。結果會在文字區塊裡，自己用 `json.loads` 讀取。
 

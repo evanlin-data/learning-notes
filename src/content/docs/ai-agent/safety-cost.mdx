@@ -177,20 +177,7 @@ def numbers_are_grounded(answer, tool_outputs):
 
 ## 記錄每一步
 
-出事時要能回答「它做了什麼、為什麼」。把每一次執行的問題、每一步工具呼叫、參數、結果和最終答案寫進 log 檔。第 5 站的 `TRACE` 就是這份 log 的雛形，存成檔案就好：
-
-```python
-import json, time
-from pathlib import Path
-
-def save_log(question, answer):
-    Path("logs").mkdir(exist_ok=True)
-    with open(f"logs/{time.strftime('%Y%m%d')}.jsonl", "a", encoding="utf-8") as f:
-        f.write(json.dumps({"time": time.time(), "question": question,
-                            "trace": TRACE, "answer": answer}, ensure_ascii=False) + "\n")
-```
-
-log 裡可能有敏感資料，記得把 `logs/` 加進 `.gitignore`。
+出事時要能回答「它做了什麼、為什麼」，所以每一次執行的問題、每一步工具呼叫和最終答案都要留下紀錄。第 5 站的 `TRACE` 就是這份紀錄的雛形，[第 15 站](../production/)會把它存成檔案、再用 SQL 分析。log 裡可能有敏感資料，存檔的資料夾記得加進 `.gitignore`。
 
 :::caution
 公司數據、公司 schema、公司內部文件原文都不要放進個人作品集或個人帳號的 AI 工具。作品集展示的是你的「能力」，用假資料完全可以展示，面試官也會欣賞你懂得這條界線。

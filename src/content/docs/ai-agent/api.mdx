@@ -41,17 +41,13 @@ import Diagram from '../../../components/Diagram.astro';
 1. 首頁右上角按 **Get API key**，會問你「程式在哪裡執行」，有四個選項。
 2. 選右下角的 **Somewhere else**（使用 API key）。這份教學的程式都是從 `.env` 讀 key，這種做法在自己電腦、雲端、任何工具都通用。
 3. 填寫設定：
-   - **Name**：寫用途加裝置，例如 `learning-notes-macbook`。以後有好幾把 key 時才分得出來，萬一外洩也知道要停用哪一把。
+   - **Name**：寫用途加裝置，例如 `ai-agent-lab-macbook`。以後有好幾把 key 時才分得出來，萬一外洩也知道要停用哪一把。
    - **Expires**：建議選 **30 days**，整個課程大約要 14 週，期間會過期幾次，到時再建一把新的就好。練習用不要選 Never（永不過期），比較安全。**過期後程式會出現 `401 invalid x-api-key` 錯誤**，看到它就是該換新 key 了。
    - **Linked account**：維持預設的自己即可。
 4. 按 **Create key**。
 
 :::caution[key 只會顯示一次]
 建立後畫面會顯示一串 `sk-ant-` 開頭的 key，**關掉視窗就再也看不到了**。請立刻複製，貼進下一步的 `.env`。忘了複製也沒關係，回 **Keys** 頁把那把停用、重新建一把就好。
-:::
-
-:::tip[之後突然出現 401 invalid x-api-key？]
-程式本來好好的，某天突然出現 `AuthenticationError: 401 invalid x-api-key`，通常是 key 過期了。回 Console 的 API keys 頁，看那把 key 的到期日；過期的 key 不能再啟用，照上面的步驟建一把新的，換掉 `.env` 裡 `ANTHROPIC_API_KEY=` 後面的值就好，程式不用改。
 :::
 
 :::tip[其他三個選項是什麼？]
@@ -354,7 +350,6 @@ python s2_thinking.py
 
 幾個重點：
 
-- **`effort` 決定想多深。** 越高越仔細，但越慢、越貴。簡單的分類、抽取用 `low` 就夠了。
 - **`display: "summarized"`** 只是決定要不要把思考摘要給你看。不加的話模型一樣會想、一樣計費，只是思考區塊的內容是空的。
 - **舊版教學的寫法。** 網路上常見 `thinking={"type": "enabled", "budget_tokens": 10000}`，那是舊模型的寫法，新模型會回傳 400 錯誤。以[官方文件](https://platform.claude.com/docs/en/build-with-claude/thinking)為準。
 
@@ -414,7 +409,7 @@ PDF 的寫法幾乎一樣，把 `image` 換成 `document`、`media_type` 換成 
 
 ## 常見錯誤
 
-- **`AuthenticationError`**：API key 沒讀到。檢查 `.env` 檔名、內容有沒有多空白、程式有沒有先呼叫 `load_dotenv()`。
+- **`AuthenticationError: 401 invalid x-api-key`**：一開始就出現，通常是 key 沒讀到，檢查 `.env` 檔名、內容有沒有多空白、程式有沒有先呼叫 `load_dotenv()`。本來好好的、某天突然出現，通常是 key 過期了：回 Console 的 API keys 頁看到期日，過期的 key 不能再啟用，建一把新的換掉 `.env` 裡的值就好，程式不用改。
 - **錯誤訊息出現 `credit balance is too low`**：帳戶沒有額度。回 Claude Console 儲值，儲值後通常馬上就能用。
 - **`'ThinkingBlock' object has no attribute 'text'`**：用了 `resp.content[0].text`，但第一塊是思考區塊。改用 `get_text(resp)`。
 - **`ModuleNotFoundError: No module named 'anthropic'`**：虛擬環境沒啟動。先 `source .venv/bin/activate`，確認提示字元前面有 `(.venv)`。
