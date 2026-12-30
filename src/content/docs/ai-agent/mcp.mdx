@@ -144,13 +144,13 @@ Claude Desktop 也是一個 MCP Host，只要在它的設定檔裡登記你的 s
 
 **步驟 1：查出完整路徑。** 在 `ai-agent-lab` 裡執行 `pwd`，會印出類似 `/Users/你的名字/Desktop/ai-agent-lab`，等一下會用到。
 
-**步驟 2：打開設定檔。** 點螢幕最上方選單列的 **Claude** → **Settings...**（不是對話視窗裡的設定），左邊選 **Developer**，按 **Edit Config**。它會在 Finder 裡標出 `claude_desktop_config.json`，用文字編輯器（例如 VS Code）打開。
+**步驟 2：打開設定檔。** 在 Claude Desktop 打開 **Settings**，左邊選 **Desktop app**，往下捲到 **Extensions**，按右邊的 **Manage**。在 **Local MCP servers** 區塊按 **Edit config**，它會在 Finder 裡標出 `claude_desktop_config.json`，用文字編輯器（例如 VS Code）打開。
 
 :::note
-這個檔案在 `~/Library/Application Support/Claude/`。家目錄裡的 `.claude` 資料夾是 Claude Code 用的，跟 Claude Desktop 無關，不要改錯地方。
+這個檔案在 `~/Library/Application Support/Claude/`（中文版 Finder 會把 Library 顯示成「資源庫」，是同一個資料夾）。家目錄裡的 `.claude` 資料夾是 Claude Code 用的，跟 Claude Desktop 無關，不要改錯地方。
 :::
 
-**步驟 3：加入你的 server。** 把內容換成下面這樣，兩個 `/完整路徑/ai-agent-lab` 換成步驟 1 印出來的路徑。如果檔案裡原本已經有 `mcpServers`，就把 `"campaign-tools": {...}` 這段加進去：
+**步驟 3：加入你的 server。** 先把整個檔案複製一份備份。檔案是空的或只有 `{}`，就把內容換成下面這樣；**如果裡面已經有其他設定，不要整個取代**，只要把 `"mcpServers"` 這段加進最外層的 `{ }` 裡（前一個設定後面記得補逗號）。已經有 `mcpServers` 的話，就只把 `"campaign-tools": {...}` 加進去。兩個 `/完整路徑/ai-agent-lab` 換成步驟 1 印出來的路徑：
 
 ```json title="claude_desktop_config.json"
 {
@@ -163,7 +163,7 @@ Claude Desktop 也是一個 MCP Host，只要在它的設定檔裡登記你的 s
 }
 ```
 
-**步驟 4：重開 Claude Desktop。** 存檔後要**完全結束**再打開（選單列 **Claude** → **Quit Claude**，只關視窗不算）。打開後，對話輸入框右下角會出現工具圖示，點開應該看到 `get_schema` 和 `run_sql`。問它「哪個活動 ROI 最高？」，它會詢問你是否允許使用工具。
+**步驟 4：重開 Claude Desktop。** 存檔後要**完全結束**再打開（選單列 **Claude** → **Quit Claude**，只關視窗不算）。打開後回到同一個 **Local MCP servers** 區塊，應該看到 `campaign-tools`；在對話裡點輸入框的工具選單，也會看到 `get_schema` 和 `run_sql`。問它「哪個活動 ROI 最高？」，它會詢問你是否允許使用工具。
 
 看不到工具時，檢查 JSON 格式有沒有少逗號或括號、路徑是不是完整路徑。錯誤紀錄在 `~/Library/Logs/Claude/mcp-server-campaign-tools.log`。
 
