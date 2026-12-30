@@ -233,14 +233,23 @@ python s8_todo.py
 
 規劃還有一個很實用的好處：**可以在花錢、花時間之前，先讓人看一眼計畫。**
 
-把下面幾行加進 `s8_plan.py`，放在「印出計畫」那個 `for` 迴圈後面（注意縮排要跟上面對齊）：
+在 `s8_plan.py` 的 `if __name__ == "__main__":` 裡，「印出計畫」的 `for` 迴圈和 `results = []` 之間，加上標了「新增」的兩行。改完那一段長這樣：
 
-```python
-for i, s in enumerate(steps, 1):
-    print(f"{i}. {s.goal}")
-if input("照這個計畫執行嗎？(y/N) ").lower() != "y":
-    raise SystemExit("已取消，請修改任務描述後再試。")
+```python title="s8_plan.py（只看 if __name__ 這段）"
+if __name__ == "__main__":
+    task = "做一份三個活動的回顧：營收、成本效益、參與人數，找出表現最差的活動並提出兩個改善建議。"
+    steps = make_plan(task)
+    for i, s in enumerate(steps, 1):
+        print(f"{i}. {s.goal}（完成條件：{s.done_when}）")
+
+    if input("照這個計畫執行嗎？(y/N) ").lower() != "y":        # 新增
+        raise SystemExit("已取消，請修改任務描述後再試。")          # 新增
+
+    results = []
+    # ……下面不變
 ```
+
+注意這兩行要縮排 4 格，跟上面的 `for` 對齊，才會在 `if __name__` 裡面。執行 `python s8_plan.py`，印完計畫會停下來等你輸入：打 `y` 按 Enter 才會開始執行；直接按 Enter 或打其他字就會取消，一次 API 都不會再呼叫。
 
 方向錯了，在計畫階段改只要幾秒；執行完才發現，可能已經跑了二十次查詢。這跟[第 14 站](../safety-cost/)的人工確認是同樣的精神，而且成本更低。
 
